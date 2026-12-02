@@ -186,7 +186,7 @@ obs-down: ## Stop Prometheus + Grafana
 
 .PHONY: flagship-proof
 flagship-proof: ## Verify Auto, Alert and Halt against the disposable kind cluster
-	ARTIFACTS_DIR="$(ARTIFACTS_DIR)" ./scripts/prove-all-policies.sh
+	ARTIFACTS_DIR="$(ARTIFACTS_DIR)" bash ./scripts/prove-all-policies.sh
 
 .PHONY: proof-cleanup
 proof-cleanup: ## Tear down everything the proof run created
