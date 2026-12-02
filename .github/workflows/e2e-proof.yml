@@ -82,10 +82,27 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: setpoint-proof-${{ matrix.policy }}-${{ github.sha }}
+          name: ${{ matrix.policy }}
           path: artifacts/latest/
           retention-days: 30
 
       - name: Teardown
         if: always()
         run: kind delete cluster --name setpoint-e2e || true
+
+  aggregate:
+    if: always()
+    needs: proof
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts/latest
+      - name: Collect policy verdicts
+        run: bash scripts/collect-policy-verdicts.sh artifacts/latest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setpoint-policy-verdicts
+          path: artifacts/latest/proof.json
