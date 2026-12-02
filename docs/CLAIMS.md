@@ -10,3 +10,11 @@ The flagship proof uses a disposable kind cluster and a simulated PLC, not indus
 | Prometheus exposure | crates/operator/src/metrics.rs | prometheus-metrics.txt |
 
 Run `make flagship-proof` against a disposable kind cluster. CI uploads evidence on failure and success. The proposed CI matrix independently exercises all three policies in separate simulated clusters. Auto requires one correction and restoration; Alert/Halt require exactly one write attempt (injection) and persistent drift. Halt also requires Failed status. Halt is an operator state, not a certified physical safety mechanism. Results on this branch are pending CI.
+
+| Claim | Evidence | Status |
+|---|---|---|
+| A Kubernetes Lease controls operator leadership | `crates/operator/src/leader.rs`, reconciliation guard in `controller.rs` | Implemented. Multi-replica failover needs a test. |
+| Halt changes the resource phase to Failed | `scripts/aggregate-proof.sh`, Halt job in `.github/workflows/e2e-proof.yml` | Asserted by the simulated policy proof. |
+| Deletion creates an audit block | `crates/operator/src/controller.rs` deletion finalizer | Generated and logged. Durable retention needs a test and storage. |
+| `setpoint_drift_events_total` is exported | `crates/operator/src/metrics.rs`, `prometheus-metrics.txt` from the proof | Implemented. Inspect the uploaded artifact for a run. |
+| Rust and Kubernetes version support | CI installs stable Rust and creates a kind cluster | Minimum versions are unverified. |
