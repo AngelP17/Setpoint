@@ -9,7 +9,7 @@ The flagship proof uses a disposable kind cluster and a simulated PLC, not indus
 | Alert policy does not write in the tested scenario | scripts/modbus-proof.py; mock PLC write-attempt log | plc-readback.json, mock-plc.log, proof.json |
 | Prometheus exposure | crates/operator/src/metrics.rs | prometheus-metrics.txt |
 
-Run `make flagship-proof` against a disposable kind cluster. CI uploads evidence on failure and success. The proposed CI matrix independently exercises all three policies in separate simulated clusters. Auto requires one correction and restoration; Alert/Halt require exactly one write attempt (injection) and persistent drift. Halt also requires Failed status. Halt is an operator state, not a certified physical safety mechanism. Results on this branch are pending CI.
+Run `make flagship-proof` against a disposable kind cluster. CI uploads evidence on failure and success. The CI matrix independently exercises all three policies in separate simulated clusters. Auto requires one correction and restoration; Alert/Halt require exactly one write attempt (injection) and persistent drift. Halt also requires Failed status. Halt is an operator state, not a certified physical safety mechanism. All three policy jobs passed in [run 46988705127](https://github.com/AngelP17/Setpoint/actions/runs/46988705127) at commit `2909f30`. The combined-verdict job validates the artifact schema, policy, register, commit and expected write count for every policy and fails if a result is absent or the matrix fails. This new combined job requires its own CI run.
 
 | Claim | Evidence | Status |
 |---|---|---|
