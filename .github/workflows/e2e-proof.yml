@@ -89,3 +89,32 @@ jobs:
       - name: Teardown
         if: always()
         run: kind delete cluster --name setpoint-e2e || true
+
+  combined-verdict:
+    name: Combined policy verdict
+    needs: proof
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test collector
+        run: python3 scripts/collect-ci-proof.py --self-test
+      - name: Download policy evidence
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: setpoint-proof-*-${{ github.sha }}
+          path: artifacts/matrix
+      - name: Collect and verify the three policies
+        env:
+          MATRIX_RESULT: ${{ needs.proof.result }}
+        run: |
+          python3 scripts/collect-ci-proof.py --input artifacts/matrix --output artifacts/combined/proof.json --commit "$GITHUB_SHA" --matrix-result "$MATRIX_RESULT"
+      - name: Upload combined verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setpoint-combined-proof-${{ github.sha }}
+          path: artifacts/combined/proof.json
+          if-no-files-found: error
+          retention-days: 30
