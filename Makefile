@@ -185,8 +185,8 @@ obs-down: ## Stop Prometheus + Grafana
 # every artifact (status, events, metrics, logs) under artifacts/latest/.
 
 .PHONY: flagship-proof
-flagship-proof: build ## Run the flagship proof end-to-end and write artifacts to $(ARTIFACTS_DIR)
-	./scripts/flagship-proof.sh
+flagship-proof: ## Verify Auto, Alert and Halt against the disposable kind cluster
+	ARTIFACTS_DIR="$(ARTIFACTS_DIR)" bash ./scripts/prove-all-policies.sh
 
 .PHONY: proof-cleanup
 proof-cleanup: ## Tear down everything the proof run created

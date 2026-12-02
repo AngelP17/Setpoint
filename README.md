@@ -8,8 +8,6 @@
 [![CI](https://github.com/AngelP17/Setpoint/actions/workflows/ci.yml/badge.svg)](https://github.com/AngelP17/Setpoint/actions/workflows/ci.yml)
 [![E2E proof](https://github.com/AngelP17/Setpoint/actions/workflows/e2e-proof.yml/badge.svg)](https://github.com/AngelP17/Setpoint/actions/workflows/e2e-proof.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?logo=rust)
-![Kubernetes](https://img.shields.io/badge/Kubernetes-1.28%2B-326CE5?logo=kubernetes)
 
 ```yaml
 apiVersion: setpoint.io/v1
@@ -368,3 +366,5 @@ or behavior claims tied to the end-to-end demo.
 MIT. See [LICENSE](LICENSE).
 
 The CI matrix runs separate disposable kind clusters for Auto, Alert and Halt. Run locally after `kind create cluster --name setpoint-e2e`: `make flagship-proof` (Alert); override `PROOF_POLICY=Auto DRIFT_REGISTER=4001 DRIFT_VALUE=3500` or `PROOF_POLICY=Halt DRIFT_REGISTER=4003 DRIFT_VALUE=1`. No hardware safety certification is claimed.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, policy proof commands and pull request expectations.
