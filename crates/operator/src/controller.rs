@@ -28,7 +28,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
     let name = plc.name_any();
     let namespace = plc.namespace().unwrap_or_default();
 
-    // Followers must not touch the device. Leadership is a lease, not process memory.
+    // Admit reconciliation only with a fresh local lease grant.
     if !admit_reconcile(crate::leader::is_leader()) {
         info!(
             "Not the lease leader, skipping reconciliation for PLC: {}/{}",
@@ -165,6 +165,13 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         .await
         {
             Ok(RegisterStep::Done) => {}
+            Ok(RegisterStep::LeadershipLost) => {
+                info!(
+                    "Leadership expired before an Auto write to {}/{}",
+                    namespace, name
+                );
+                return Ok(Action::requeue(Duration::from_secs(1)));
+            }
             Ok(RegisterStep::SpecChanged) => {
                 info!(
                     "Spec for {}/{} changed during reconcile; skipping writes until the next pass",
@@ -248,6 +255,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
 /// Reconcile a single register against the PLC.
 enum RegisterStep {
     Done,
+    LeadershipLost,
     SpecChanged,
 }
 
@@ -400,6 +408,9 @@ async fn reconcile_register(
                 latest_desired,
             ) {
                 WriteGate::Apply(_) => {
+                    if !crate::leader::is_leader() {
+                        return Ok(RegisterStep::LeadershipLost);
+                    }
                     apply_auto_correction(
                         plc_name,
                         register_spec,

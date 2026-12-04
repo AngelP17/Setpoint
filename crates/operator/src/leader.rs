@@ -3,27 +3,32 @@ use k8s_openapi::api::coordination::v1::{Lease, LeaseSpec};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{MicroTime, ObjectMeta};
 use kube::api::PostParams;
 use kube::{Api, Client};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 pub const DEFAULT_LEASE_DURATION_SECS: i64 = 15;
 
-static IS_LEADER: OnceLock<std::sync::Arc<AtomicBool>> = OnceLock::new();
+// Reserve seven seconds of the remote Lease for a bounded Modbus operation.
+// This is a conservative local deadline, not device-side fencing.
+const LOCAL_LEADERSHIP_TTL: Duration = Duration::from_secs(8);
+const LEASE_REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
+static LEADER_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
-pub fn get_leader_handle() -> std::sync::Arc<AtomicBool> {
-    IS_LEADER
-        .get_or_init(|| std::sync::Arc::new(AtomicBool::new(false)))
-        .clone()
+fn leadership_valid_until(deadline: Option<Instant>, now: Instant) -> bool {
+    deadline.is_some_and(|deadline| now < deadline)
 }
 
 pub fn is_leader() -> bool {
-    get_leader_handle().load(Ordering::Relaxed)
+    LEADER_UNTIL
+        .lock()
+        .is_ok_and(|deadline| leadership_valid_until(*deadline, Instant::now()))
 }
 
-pub fn set_leader(val: bool) {
-    get_leader_handle().store(val, Ordering::Relaxed);
+fn set_leader_until(deadline: Option<Instant>) {
+    if let Ok(mut stored) = LEADER_UNTIL.lock() {
+        *stored = deadline;
+    }
 }
 
 /// `Ok(true)` keeps leadership. A lost race or an API error steps down.
@@ -110,17 +115,28 @@ pub async fn start_leader_election(client: Client, namespace: String) {
 
     tokio::spawn(async move {
         loop {
-            let acquired =
-                match try_acquire_or_renew_lease(&lease_api, lease_name, &holder_id).await {
-                    Ok(acquired) => Some(acquired),
-                    Err(err) => {
-                        error!("Leader election error: {:?}", err);
-                        None
-                    }
-                };
-            let now_leader = leadership_after_attempt(acquired);
+            let started_at = Instant::now();
+            let acquired = match tokio::time::timeout(
+                LEASE_REQUEST_TIMEOUT,
+                try_acquire_or_renew_lease(&lease_api, lease_name, &holder_id),
+            )
+            .await
+            {
+                Ok(Ok(acquired)) => Some(acquired),
+                Ok(Err(err)) => {
+                    error!("Leader election error: {:?}", err);
+                    None
+                }
+                Err(_) => {
+                    warn!("Lease request timed out; stepping down");
+                    None
+                }
+            };
             let old_leader = is_leader();
-            set_leader(now_leader);
+            let deadline =
+                leadership_after_attempt(acquired).then_some(started_at + LOCAL_LEADERSHIP_TTL);
+            set_leader_until(deadline);
+            let now_leader = is_leader();
             if now_leader && !old_leader {
                 info!("Acquired leadership lock!");
             } else if !now_leader && old_leader {
@@ -248,6 +264,19 @@ mod tests {
             (guard.snapshot.clone(), guard.resource_version)
         };
         commit(store, version, snapshot, holder, now)
+    }
+
+    #[test]
+    fn local_leadership_expires_even_without_renewal_progress() {
+        let start = Instant::now();
+        let deadline = start + LOCAL_LEADERSHIP_TTL;
+        assert!(!leadership_valid_until(None, start));
+        assert!(leadership_valid_until(Some(deadline), start));
+        assert!(!leadership_valid_until(Some(deadline), deadline));
+        assert!(!leadership_valid_until(
+            Some(deadline),
+            deadline + Duration::from_secs(1),
+        ));
     }
 
     #[test]

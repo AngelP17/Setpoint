@@ -13,7 +13,7 @@ Halt marks the `IndustrialPLC` phase `Failed`. It is an operator status, not a s
 | Multi-replica leader election and failover | `crates/operator/src/leader.rs` | `two_replicas_elect_one_leader_and_fail_over_after_expiry`, `stale_resource_version_loses_the_race`; kind proof `scripts/leader-failover-proof.sh` |
 | Modbus disconnect, timeout, and reconnect | `crates/operator/src/plc_client.rs` | `disconnect_fails_the_call_and_the_next_call_reconnects`, `read_times_out_when_the_peer_accepts_and_stalls`, `connect_attempt_stays_inside_the_deadline` |
 | Reconciliation stays safe across process restart | `crates/operator/src/policy.rs`, `crates/operator/src/reconcile_safety.rs`, `crates/operator/src/crypto.rs` | cooldown is read from status; auto writes are gated on spec generation; deletion blocks reload from disk |
-| Concurrent configuration changes | `crates/operator/src/reconcile_safety.rs`, generation check in `controller.rs` | `concurrent_spec_changes_never_write_a_stale_desired_value` |
+| Detect a changed generation or desired value at the pre-write re-read | `crates/operator/src/reconcile_safety.rs`, generation check in `controller.rs` | Unit tests for the generation/value check; no atomic fencing of in-flight Modbus writes. |
 | Durable audit retention for deletion events | `crates/operator/src/crypto.rs`, `crates/operator/src/audit_retention.rs` | file ledger survives reopen; ConfigMap document is idempotent and signature-checked; finalizer is removed only after both succeed |
 | Minimum Kubernetes and Rust | `docs/SUPPORT.md`, `charts/setpoint/Chart.yaml`, workspace `rust-version` | Helm proof on kind `v1.28.15`; CI job `msrv` |
 | Helm install on a clean cluster | `scripts/helm-install-proof.sh`, `.github/workflows/helm-install.yml` | `artifacts/helm-install/proof.json` |
@@ -23,7 +23,7 @@ Run `make flagship-proof` against a disposable kind cluster. CI uploads evidence
 
 | Claim | Evidence | Status |
 |---|---|---|
-| A Kubernetes Lease controls operator leadership | `crates/operator/src/leader.rs`; failover script | Unit-tested for two holders, expiry, and a lost compare-and-swap. The kind job deletes the holder pod and waits for a new `holderIdentity`. |
+| A Kubernetes Lease controls operator leadership | `crates/operator/src/leader.rs`; failover script | Unit-tested for two holders, expiry, and a lost compare-and-swap. The kind job deletes the holder pod and waits for a new `holderIdentity`. Local leadership expires on a monotonic deadline even if renewal stalls, and is rechecked just before an Auto write. |
 | Halt changes the resource phase to Failed | `scripts/aggregate-proof.sh`, Halt job in `.github/workflows/e2e-proof.yml` | Asserted by the simulated policy proof. Not a certified emergency stop. |
 | Deletion creates a durable audit record | file ledger plus ConfigMap `setpoint-audit-ledger` | The finalizer stays until `ensure_deletion_block` has fsynced and `retain_deletion_event` has stored the signed record. The ledger key is namespace, name, and UID. The ConfigMap update is a resourceVersion replace, and a conflict re-merges. |
 | `setpoint_drift_events_total` is exported | `crates/operator/src/metrics.rs`, `prometheus-metrics.txt` from the proof | Implemented. Inspect the uploaded artifact for a run. |

@@ -18,6 +18,8 @@ That floor is the oldest API surface this repo claims. The Helm installation pro
 
 The operator uses stable APIs that 1.28 already serves: custom resources, `apps/v1` Deployments, `coordination.k8s.io/v1` Leases, and core ConfigMaps. Clusters newer than 1.28 are the expected target. Clusters older than 1.28 are not supported.
 
+When reusing a ServiceAccount with `serviceAccount.create=false`, set `serviceAccount.name` and provision the required RBAC separately. The chart does not create or bind that account.
+
 ## Rust
 
 **Minimum: Rust 1.88** (`rust-version` in the workspace `Cargo.toml`).
@@ -26,5 +28,6 @@ That floor is the highest `rust-version` declared by the crates the unlocked wor
 
 ## What is not supported
 
+- Device-side fencing. Lease expiry and a pre-write generation re-read reduce stale writes; they cannot make a Kubernetes spec change atomic with a Modbus write or cancel a request already accepted by the device. A process loss before status persistence can also lose the correction cooldown record.
 - Physical PLC hardware. Every current proof uses `crates/mock-plc` or an in-process Modbus peer. Label those results simulated.
 - Treating Halt as a certified emergency stop or a hardware safety function.
