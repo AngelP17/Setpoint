@@ -106,7 +106,8 @@ export function Hero() {
 
           <p className="mt-5 max-w-[44ch] text-pretty text-base leading-relaxed text-ink-300 md:text-lg">
             Setpoint turns PLC registers into declarative resources, explains every remediation
-            decision, and ships a proof run that fails CI when safety policy is violated.
+            decision, and ships a proof run that fails CI when a remediation policy is violated.
+            Halt is an operator status, not a certified emergency stop.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">

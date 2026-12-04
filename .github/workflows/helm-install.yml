@@ -1,0 +1,51 @@
+name: helm install
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  helm-install:
+    name: kind 1.28 helm install
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Install kind
+        run: |
+          curl -fsSL -o /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.23.0/kind-linux-amd64
+          sudo chmod +x /usr/local/bin/kind
+
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Install chart on Kubernetes 1.28 and fail over the lease
+        run: ./scripts/helm-install-proof.sh
+        env:
+          KIND_NODE_IMAGE: kindest/node:v1.28.15
+
+      - name: Upload install and failover evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setpoint-helm-proof-${{ github.sha }}
+          path: |
+            artifacts/helm-install/
+            artifacts/leader-failover/
+          retention-days: 30
+
+      - name: Teardown
+        if: always()
+        run: kind delete cluster --name setpoint-helm || true

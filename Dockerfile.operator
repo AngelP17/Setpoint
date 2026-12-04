@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y \
 
 # Copy workspace configuration
 COPY Cargo.toml ./
-COPY Cargo.lock ./
+# Cargo.lock is gitignored. The image resolves the workspace itself.
 COPY crates/operator/Cargo.toml ./crates/operator/
 COPY crates/operator/src ./crates/operator/src/
 COPY crates/setpointctl/Cargo.toml ./crates/setpointctl/
@@ -24,7 +24,7 @@ COPY crates/api/Cargo.toml ./crates/api/
 COPY crates/api/src ./crates/api/src/
 
 # Build the operator
-RUN cargo build --release -p operator
+RUN cargo generate-lockfile && cargo build --release -p operator
 
 # Runtime stage
 FROM debian:bookworm-slim

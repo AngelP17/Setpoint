@@ -115,7 +115,8 @@ spec:
                 <p className="mt-2 text-[11px] text-ink-400 leading-normal">
                   {strategy === "Auto" && "Silently writes the desired value back on drift."}
                   {strategy === "Alert" && "Observes register and emits events, monitoring only."}
-                  {strategy === "Halt" && "Marks the resource failed and halts operational loop."}
+                  {strategy === "Halt" &&
+                    "Marks the IndustrialPLC Failed. Not a certified emergency stop."}
                 </p>
               </div>
 

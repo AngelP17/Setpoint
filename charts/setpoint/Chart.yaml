@@ -4,6 +4,7 @@ description: Setpoint - GitOps control plane for industrial PLC drift detection 
 type: application
 version: 0.2.0
 appVersion: "0.2.0"
+kubeVersion: ">=1.28.0-0"
 keywords:
   - industrial
   - plc

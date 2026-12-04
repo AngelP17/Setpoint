@@ -3,6 +3,12 @@
 This document is the technical deep-dive on the proof run. For a
 non-technical overview, see [`docs/executive-summary.md`](executive-summary.md).
 
+The proof uses a simulated Modbus device. **Physical PLC validation is pending.**
+
+Halt requires the resource phase `Failed` and no corrective write. Halt is an operator status, not a safety-certified industrial emergency stop.
+
+Supported Kubernetes and Rust versions are recorded in [`docs/SUPPORT.md`](SUPPORT.md). A clean-cluster Helm install, including leader failover, is `make helm-install-proof`.
+
 ## The scenario
 
 A production line has a Modbus TCP device (the `line-1-printer-plc`)

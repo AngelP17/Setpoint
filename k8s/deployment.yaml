@@ -51,10 +51,6 @@ spec:
           env:
             - name: RUST_LOG
               value: info
-            - name: HOSTNAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.nodeName
             - name: POD_NAME
               valueFrom:
                 fieldRef:
@@ -63,6 +59,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            - name: AUDIT_LEDGER_DIR
+              value: /var/lib/setpoint/audit
+            - name: AUDIT_CONFIGMAP_NAME
+              value: setpoint-audit-ledger
+          volumeMounts:
+            - name: audit-ledger
+              mountPath: /var/lib/setpoint/audit
           resources:
             limits:
               cpu: 500m
@@ -70,6 +73,9 @@ spec:
             requests:
               cpu: 100m
               memory: 128Mi
+      volumes:
+        - name: audit-ledger
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

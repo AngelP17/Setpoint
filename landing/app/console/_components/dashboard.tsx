@@ -39,7 +39,7 @@ export function DashboardView({
       <SectionHeader
         eyebrow="Control plane"
         title="Executive dashboard"
-        description="Top-line summary of managed PLCs and register drift. Driven by /api/plcs when the Axum gateway is up."
+        description="Top-line summary of managed PLCs and register drift. Halt is an operator status (phase Failed), not a certified emergency stop. Physical PLC validation is pending. Driven by /api/plcs when the Axum gateway is up."
       />
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">

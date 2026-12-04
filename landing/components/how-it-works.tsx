@@ -8,7 +8,7 @@ const steps = [
     icon: BracketsCurly,
     title: "Declare the machine surface.",
     body:
-      "Each IndustrialPLC resource names the device, port, registers, and remediation strategy. Auto writes back. Alert holds state and emits evidence. Halt fails fast.",
+      "Each IndustrialPLC resource names the device, port, registers, and remediation strategy. Auto writes back. Alert holds state and emits evidence. Halt marks the resource Failed. It is not a certified emergency stop.",
     code: `apiVersion: setpoint.io/v1
 kind: IndustrialPLC
 metadata:

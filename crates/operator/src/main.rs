@@ -1,3 +1,4 @@
+mod audit_retention;
 mod controller;
 mod crd;
 mod crypto;
@@ -5,6 +6,7 @@ mod leader;
 mod metrics;
 mod plc_client;
 mod policy;
+mod reconcile_safety;
 
 use crate::controller::{error_policy, reconcile, Context};
 use crate::crd::IndustrialPLC;
@@ -31,6 +33,9 @@ async fn main() -> anyhow::Result<()> {
     tracing::subscriber::set_global_default(subscriber)?;
 
     info!("Starting Setpoint Operator...");
+
+    crypto::init_durable_ledger()
+        .map_err(|err| anyhow::anyhow!("failed to open the audit ledger: {err}"))?;
 
     // Initialize Kubernetes client
     let client = Client::try_default().await?;
@@ -268,7 +273,8 @@ async fn validate_handler(
         }
     }
 
-    // Rule B: Validate safety registers (e.g. emergency-halt or SafetyCritical criticality) strategy cannot be modified from Halt to Alert/Auto
+    // Rule B: A register locked to Halt cannot be downgraded.
+    // Halt is an operator status, not a safety-certified emergency stop.
     if let Some(old_val) = req.old_object {
         if let Ok(old_plc) = serde_json::from_value::<IndustrialPLC>(old_val) {
             for old_r in &old_plc.spec.registers {
@@ -289,7 +295,7 @@ async fn validate_handler(
                                     status: Some(AdmissionStatus {
                                         code: 400,
                                         message: format!(
-                                            "Validation failed: safety register '{}' remediation strategy cannot be downgraded from Halt to {:?}",
+                                            "Validation failed: register '{}' is locked to Halt and cannot be downgraded to {:?}. Halt is an operator status, not a certified emergency stop",
                                             old_r.name, new_r.remediation.strategy
                                         ),
                                     }),

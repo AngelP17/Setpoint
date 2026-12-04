@@ -92,7 +92,8 @@ pub struct RegisterSpec {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RemediationPolicy {
-    /// Strategy: Auto (correct), Alert (detect only), or Halt (mark PLC Failed)
+    /// Strategy: Auto (correct), Alert (detect only), or Halt (mark the resource Failed).
+    /// Halt is an operator status. It is not a safety-certified industrial emergency stop.
     #[serde(default = "default_strategy")]
     pub strategy: RemediationStrategy,
 
