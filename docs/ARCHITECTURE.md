@@ -513,28 +513,28 @@ flowchart TB
 
 ### Reliability
 
-- **Crash Recovery**: Automatic on restart
-- **Network Partitions**: Exponential backoff retry
-- **PLC Failures**: Isolated per PLC resource
-- **Zero-Downtime Deploy**: Rolling update support
+- **Crash Recovery**: Desired values and cooldowns are read from the IndustrialPLC spec and status on every reconcile. Deletion audit blocks are reloaded from `AUDIT_LEDGER_DIR`.
+- **Leader election**: A `coordination.k8s.io/v1` Lease named `setpoint-operator-lease`. Followers skip reconciliation. Pod identity comes from `POD_NAME`.
+- **PLC Failures**: Isolated per PLC resource. Modbus connect and I/O calls return within their timeouts, and the next call opens a new TCP connection.
+- **Rolling update**: Only the lease holder reconciles. A replacement pod acquires the lease after the previous holder's duration expires.
 
 ## Future Considerations
 
 ### Potential Enhancements
 
-1. **Webhook Validation**: Admission webhooks for CRD validation
-2. **Leader Election**: Multi-replica operator with leader election
-3. **Protocol Extensions**: Support for OPC-UA, EtherNet/IP
-4. **Alerting**: Prometheus Alertmanager integration
-5. **Backup/Restore**: Velero integration for CRD backup
-6. **Multi-Cluster**: Fleet management across clusters
+1. **Webhook Validation**: Admission webhooks for CRD validation are present in the operator process; cluster webhook registration is still a deployment choice
+2. **Protocol Extensions**: Support for OPC-UA, EtherNet/IP
+3. **Alerting**: Prometheus Alertmanager integration
+4. **Backup/Restore**: Velero integration for CRD backup
+5. **Multi-Cluster**: Fleet management across clusters
 
 ### Known Limitations
 
-1. **Modbus TCP Only**: No serial (RTU/ASCII) support
-2. **Single Register**: Per-PLC resource (no batch operations)
-3. **No Authentication**: Modbus protocol limitation
-4. **Polling Only**: No interrupt-driven updates
+1. **Modbus TCP Only**: No serial (RTU/ASCII) support. Physical PLC validation is pending; proofs use a simulated peer.
+2. **Halt is not a certified emergency stop**: Halt sets the resource phase to Failed and does not write the register.
+3. **Single Register writes**: The reconciler writes one holding register per correction.
+4. **No Authentication**: Modbus protocol limitation
+5. **Polling Only**: No interrupt-driven updates
 
 ---
 

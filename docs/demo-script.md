@@ -30,10 +30,12 @@ cargo --version
 Open `config/samples/industrialplc-line1.yaml`. Read the spec aloud.
 
 > "This is a single git-tracked YAML. It declares the desired state of
-> two Modbus registers on the same physical device. Notice the per-register
-> remediation policy: `Auto` for the conveyor belt, `Alert` for the
-> print head. The two registers live on the same PLC and the policies
-> are per-register, not per-device."
+> two Modbus registers on the simulated PLC used by this demo. Physical PLC
+> validation is pending. Notice the per-register remediation policy: `Auto`
+> for the conveyor belt, `Alert` for the print head. Halt, when you show it,
+> marks the IndustrialPLC Failed. It is an operator status, not a
+> safety-certified emergency stop. The two registers live on the same PLC
+> and the policies are per-register, not per-device."
 
 ## Step 2 — start observability (10s)
 

@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y \
 
 # Copy workspace configuration
 COPY Cargo.toml ./
-COPY Cargo.lock ./
+# Cargo.lock is gitignored. The image resolves the workspace itself.
 COPY crates/mock-plc/Cargo.toml ./crates/mock-plc/
 COPY crates/mock-plc/src ./crates/mock-plc/src/
 COPY crates/operator/Cargo.toml ./crates/operator/
@@ -24,7 +24,7 @@ COPY crates/api/Cargo.toml ./crates/api/
 COPY crates/api/src ./crates/api/src/
 
 # Build the mock-plc
-RUN cargo build --release -p mock-plc
+RUN cargo generate-lockfile && cargo build --release -p mock-plc
 
 # Runtime stage
 FROM debian:bookworm-slim

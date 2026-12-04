@@ -1,14 +1,18 @@
-use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-static SIGNING_KEY: OnceLock<SigningKey> = OnceLock::new();
-static AUDIT_LEDGERS: OnceLock<Mutex<BTreeMap<String, Vec<AuditBlock>>>> = OnceLock::new();
+const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+static LEDGER: OnceLock<Ledger> = OnceLock::new();
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditBlock {
     pub timestamp: String,
@@ -20,7 +24,7 @@ pub struct AuditBlock {
     pub signature: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterAuditState {
     pub name: String,
@@ -30,42 +34,259 @@ pub struct RegisterAuditState {
     pub strategy: String,
 }
 
-pub fn get_signing_key() -> &'static SigningKey {
-    SIGNING_KEY.get_or_init(|| SigningKey::generate(&mut OsRng))
+#[derive(Debug)]
+pub enum AuditError {
+    Io(std::io::Error),
+    Json(serde_json::Error),
+    Chain(String),
+    Signature,
+    AlreadyInit,
+}
+
+impl std::fmt::Display for AuditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AuditError::Io(err) => write!(f, "audit ledger io: {err}"),
+            AuditError::Json(err) => write!(f, "audit ledger json: {err}"),
+            AuditError::Chain(msg) => write!(f, "audit chain: {msg}"),
+            AuditError::Signature => write!(f, "audit signature verification failed"),
+            AuditError::AlreadyInit => write!(f, "audit ledger was already initialized"),
+        }
+    }
+}
+
+impl std::error::Error for AuditError {}
+
+impl From<std::io::Error> for AuditError {
+    fn from(err: std::io::Error) -> Self {
+        AuditError::Io(err)
+    }
+}
+
+impl From<serde_json::Error> for AuditError {
+    fn from(err: serde_json::Error) -> Self {
+        AuditError::Json(err)
+    }
+}
+
+pub struct SignedView<'a> {
+    pub timestamp: &'a str,
+    pub plc_name: &'a str,
+    pub registers: &'a [RegisterAuditState],
+    pub action_taken: &'a str,
+    pub prev_hash: &'a str,
+    pub hash: &'a str,
+    pub signature: &'a str,
+}
+
+pub struct Ledger {
+    blocks: Mutex<BTreeMap<String, Vec<AuditBlock>>>,
+    dir: Option<PathBuf>,
+    signing_key: SigningKey,
+}
+
+impl Ledger {
+    pub fn in_memory() -> Self {
+        Self {
+            blocks: Mutex::new(BTreeMap::new()),
+            dir: None,
+            signing_key: SigningKey::generate(&mut OsRng),
+        }
+    }
+
+    /// Open a file-backed ledger. Blocks and the signing key survive process restart.
+    pub fn open(dir: impl Into<PathBuf>) -> Result<Self, AuditError> {
+        let dir = dir.into();
+        fs::create_dir_all(&dir)?;
+        let signing_key = load_or_create_key(&dir)?;
+        let mut blocks = BTreeMap::new();
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.ends_with(".jsonl") {
+                continue;
+            }
+            let text = fs::read_to_string(entry.path())?;
+            let mut chain = Vec::new();
+            for line in text.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                chain.push(serde_json::from_str::<AuditBlock>(line)?);
+            }
+            if chain.is_empty() {
+                continue;
+            }
+            verify_chain(&chain, &signing_key.verifying_key())?;
+            let plc_name = chain[0].plc_name.clone();
+            if chain.iter().any(|block| block.plc_name != plc_name) {
+                return Err(AuditError::Chain(format!(
+                    "ledger file {name} mixes PLC names"
+                )));
+            }
+            blocks.insert(plc_name, chain);
+        }
+        Ok(Self {
+            blocks: Mutex::new(blocks),
+            dir: Some(dir),
+            signing_key,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn verifying_key_hex(&self) -> String {
+        hex::encode(self.signing_key.verifying_key().to_bytes())
+    }
+
+    pub fn blocks(&self, plc_name: &str) -> Vec<AuditBlock> {
+        self.blocks
+            .lock()
+            .expect("audit ledger lock")
+            .get(plc_name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn append(
+        &self,
+        plc_name: String,
+        registers: Vec<RegisterAuditState>,
+        action_taken: String,
+    ) -> Result<AuditBlock, AuditError> {
+        let mut ledgers = self.blocks.lock().expect("audit ledger lock");
+        let history = ledgers.entry(plc_name.clone()).or_default();
+        let prev_hash = history
+            .last()
+            .map(|b| b.hash.clone())
+            .unwrap_or_else(|| GENESIS.to_string());
+        let block = sign_block(
+            &self.signing_key,
+            plc_name,
+            registers,
+            action_taken,
+            prev_hash,
+        )?;
+        persist_block(self.dir.as_deref(), &block)?;
+        history.push(block.clone());
+        Ok(block)
+    }
+
+    /// Record a deletion once. A retry after a crash returns the stored block.
+    pub fn ensure_deletion(&self, plc_name: &str) -> Result<AuditBlock, AuditError> {
+        if let Some(existing) = self
+            .blocks
+            .lock()
+            .expect("audit ledger lock")
+            .get(plc_name)
+            .and_then(|history| history.last().cloned())
+        {
+            if existing.action_taken == "Deleted" {
+                return Ok(existing);
+            }
+        }
+        self.append(plc_name.to_string(), Vec::new(), "Deleted".to_string())
+    }
+}
+
+/// Load `AUDIT_LEDGER_DIR` when it is set. Without it, the process keeps an
+/// in-memory ledger and deletion retention depends on the Kubernetes ConfigMap.
+pub fn init_durable_ledger() -> Result<(), AuditError> {
+    if LEDGER.get().is_some() {
+        return Err(AuditError::AlreadyInit);
+    }
+    let ledger = match std::env::var("AUDIT_LEDGER_DIR") {
+        Ok(dir) if !dir.is_empty() => Ledger::open(dir)?,
+        _ => Ledger::in_memory(),
+    };
+    LEDGER.set(ledger).map_err(|_| AuditError::AlreadyInit)?;
+    Ok(())
+}
+
+fn global() -> &'static Ledger {
+    LEDGER.get_or_init(Ledger::in_memory)
 }
 
 pub fn get_verifying_key() -> VerifyingKey {
-    get_signing_key().verifying_key()
+    global().signing_key.verifying_key()
 }
 
 pub fn get_ledger(plc_name: &str) -> Vec<AuditBlock> {
-    let ledgers = AUDIT_LEDGERS
-        .get_or_init(|| Mutex::new(BTreeMap::new()))
-        .lock()
-        .unwrap();
-    ledgers.get(plc_name).cloned().unwrap_or_default()
+    global().blocks(plc_name)
 }
 
 pub fn generate_audit_block(
     plc_name: String,
     registers: Vec<RegisterAuditState>,
     action_taken: String,
-) -> AuditBlock {
-    let mut ledgers = AUDIT_LEDGERS
-        .get_or_init(|| Mutex::new(BTreeMap::new()))
-        .lock()
-        .unwrap();
+) -> Result<AuditBlock, AuditError> {
+    global().append(plc_name, registers, action_taken)
+}
 
-    let history = ledgers.entry(plc_name.clone()).or_default();
+pub fn ensure_deletion_block(plc_name: &str) -> Result<AuditBlock, AuditError> {
+    global().ensure_deletion(plc_name)
+}
 
-    let prev_hash = if let Some(last) = history.last() {
-        last.hash.clone()
-    } else {
-        "0000000000000000000000000000000000000000000000000000000000000000".to_string()
-    };
+pub fn verify_signed(view: SignedView<'_>, verifying_key_hex: &str) -> Result<(), AuditError> {
+    let key_bytes =
+        hex::decode(verifying_key_hex).map_err(|err| AuditError::Chain(err.to_string()))?;
+    let key_bytes: [u8; 32] = key_bytes
+        .try_into()
+        .map_err(|_| AuditError::Chain("verifying key must be 32 bytes".into()))?;
+    let verifying_key = VerifyingKey::from_bytes(&key_bytes).map_err(|_| AuditError::Signature)?;
+    let payload = canonical_bytes(
+        view.timestamp,
+        view.plc_name,
+        view.registers,
+        view.action_taken,
+        view.prev_hash,
+    )?;
+    let digest = Sha256::digest(&payload);
+    let hash = hex::encode(digest);
+    if hash != view.hash {
+        return Err(AuditError::Chain(
+            "stored hash does not match payload".into(),
+        ));
+    }
+    let signature_bytes =
+        hex::decode(view.signature).map_err(|err| AuditError::Chain(err.to_string()))?;
+    let signature = Signature::from_slice(&signature_bytes).map_err(|_| AuditError::Signature)?;
+    verifying_key
+        .verify(digest.as_slice(), &signature)
+        .map_err(|_| AuditError::Signature)?;
+    Ok(())
+}
 
+fn sign_block(
+    signing_key: &SigningKey,
+    plc_name: String,
+    registers: Vec<RegisterAuditState>,
+    action_taken: String,
+    prev_hash: String,
+) -> Result<AuditBlock, AuditError> {
     let timestamp = chrono::Utc::now().to_rfc3339();
+    let payload = canonical_bytes(&timestamp, &plc_name, &registers, &action_taken, &prev_hash)?;
+    let digest = Sha256::digest(&payload);
+    let hash = hex::encode(digest);
+    let signature = hex::encode(signing_key.sign(digest.as_slice()).to_bytes());
+    Ok(AuditBlock {
+        timestamp,
+        plc_name,
+        registers,
+        action_taken,
+        prev_hash,
+        hash,
+        signature,
+    })
+}
 
+fn canonical_bytes(
+    timestamp: &str,
+    plc_name: &str,
+    registers: &[RegisterAuditState],
+    action_taken: &str,
+    prev_hash: &str,
+) -> Result<Vec<u8>, AuditError> {
     #[derive(Serialize)]
     struct SignTarget<'a> {
         timestamp: &'a str,
@@ -74,37 +295,154 @@ pub fn generate_audit_block(
         action_taken: &'a str,
         prev_hash: &'a str,
     }
-
-    let target = SignTarget {
-        timestamp: &timestamp,
-        plc_name: &plc_name,
-        registers: &registers,
-        action_taken: &action_taken,
-        prev_hash: &prev_hash,
-    };
-
-    let serialized = serde_json::to_vec(&target).unwrap();
-
-    let mut hasher = Sha256::new();
-    hasher.update(&serialized);
-    let hash_bytes = hasher.finalize();
-    let hash = hex::encode(hash_bytes);
-
-    let signing_key = get_signing_key();
-    let signature_bytes = signing_key.sign(&hash_bytes);
-    let signature = hex::encode(signature_bytes.to_bytes());
-
-    let block = AuditBlock {
+    Ok(serde_json::to_vec(&SignTarget {
         timestamp,
         plc_name,
         registers,
         action_taken,
         prev_hash,
-        hash,
-        signature,
+    })?)
+}
+
+fn verify_chain(blocks: &[AuditBlock], verifying_key: &VerifyingKey) -> Result<(), AuditError> {
+    let key_hex = hex::encode(verifying_key.to_bytes());
+    let mut prev = GENESIS.to_string();
+    for block in blocks {
+        if block.prev_hash != prev {
+            return Err(AuditError::Chain(format!(
+                "prev hash mismatch at {}",
+                block.hash
+            )));
+        }
+        verify_signed(
+            SignedView {
+                timestamp: &block.timestamp,
+                plc_name: &block.plc_name,
+                registers: &block.registers,
+                action_taken: &block.action_taken,
+                prev_hash: &block.prev_hash,
+                hash: &block.hash,
+                signature: &block.signature,
+            },
+            &key_hex,
+        )?;
+        prev = block.hash.clone();
+    }
+    Ok(())
+}
+
+fn persist_block(dir: Option<&Path>, block: &AuditBlock) -> Result<(), AuditError> {
+    let Some(dir) = dir else {
+        return Ok(());
     };
+    let path = dir.join(ledger_file_name(&block.plc_name));
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(file, "{}", serde_json::to_string(block)?)?;
+    file.sync_all()?;
+    Ok(())
+}
 
-    history.push(block.clone());
+fn ledger_file_name(plc_name: &str) -> String {
+    let mut safe: String = plc_name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.is_empty() {
+        safe = "plc".to_string();
+    }
+    format!("{safe}.jsonl")
+}
 
-    block
+fn load_or_create_key(dir: &Path) -> Result<SigningKey, AuditError> {
+    let path = dir.join("signing-key.hex");
+    if path.exists() {
+        let text = fs::read_to_string(&path)?;
+        let bytes = hex::decode(text.trim()).map_err(|err| AuditError::Chain(err.to_string()))?;
+        let bytes: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| AuditError::Chain("signing key must be 32 bytes".into()))?;
+        return Ok(SigningKey::from_bytes(&bytes));
+    }
+    let key = SigningKey::generate(&mut OsRng);
+    fs::write(&path, hex::encode(key.to_bytes()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn scratch(label: &str) -> PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "setpoint-audit-{label}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn deletion_event_survives_process_restart_and_verifies() {
+        let dir = scratch("restart");
+        let first = Ledger::open(&dir).unwrap();
+        let plc = "line-1-printer-plc";
+        let reconciled = first
+            .append(
+                plc.to_string(),
+                vec![RegisterAuditState {
+                    name: "conveyor-speed".into(),
+                    address: 4001,
+                    desired_value: 2500,
+                    current_value: Some(2500),
+                    strategy: "Auto".into(),
+                }],
+                "Reconciled".into(),
+            )
+            .unwrap();
+        let deleted = first.ensure_deletion(plc).unwrap();
+        assert_eq!(deleted.action_taken, "Deleted");
+        assert_eq!(deleted.prev_hash, reconciled.hash);
+        drop(first);
+
+        let reopened = Ledger::open(&dir).unwrap();
+        let blocks = reopened.blocks(plc);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[1].hash, deleted.hash);
+        assert_eq!(blocks[1].action_taken, "Deleted");
+        let again = reopened.ensure_deletion(plc).unwrap();
+        assert_eq!(again.hash, deleted.hash);
+        assert_eq!(reopened.blocks(plc).len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tampered_deletion_block_fails_to_load() {
+        let dir = scratch("tamper");
+        let ledger = Ledger::open(&dir).unwrap();
+        ledger.ensure_deletion("pump-1").unwrap();
+        drop(ledger);
+
+        let path = dir.join(ledger_file_name("pump-1"));
+        let raw = fs::read_to_string(&path).unwrap();
+        fs::write(&path, raw.replace("Deleted", "Edited")).unwrap();
+        match Ledger::open(&dir) {
+            Err(err) => assert!(matches!(err, AuditError::Chain(_) | AuditError::Signature)),
+            Ok(_) => panic!("tampered ledger must not load"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

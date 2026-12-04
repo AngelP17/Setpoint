@@ -65,6 +65,7 @@ Run from repo root unless noted otherwise.
 - Build local demo images: `make build-images-local`
 - Helm lint: `make helm-lint`
 - Helm render: `make helm-template`
+- Clean kind install plus lease failover: `make helm-install-proof` (needs Docker, kind, kubectl, Helm, and jq; CI runs it on Kubernetes 1.28)
 
 ### Kubernetes and demo flows
 
@@ -76,7 +77,7 @@ Run from repo root unless noted otherwise.
 - Clean up demo environment: `make demo-cleanup`
 - Inject drift into the Auto-correct conveyor register: `make demo-drift-conveyor`
 - Inject drift into the Alert-only print-head register: `make demo-drift-printhead`
-- Trigger the Halt safety fault: `make demo-drift-halt`
+- Trigger the Halt policy fault (marks the IndustrialPLC Failed; not a certified emergency stop): `make demo-drift-halt`
 - Run flagship proof: `make flagship-proof`
 - Proof cleanup only: `make proof-cleanup`
 - Regenerate proof report from captured artifacts: `make proof-report`
@@ -137,7 +138,7 @@ This is the path a reviewer can run end-to-end. Each step lists the commands dis
    ```sh
    make demo-drift-conveyor   # Auto strategy: operator silently corrects
    make demo-drift-printhead  # Alert strategy: detected, never written
-   make demo-drift-halt       # Halt strategy: IndustrialPLC marked Failed
+   make demo-drift-halt       # Halt strategy: IndustrialPLC marked Failed (operator status, not a certified emergency stop)
    ```
 7. Tear down: `make demo-cleanup`.
 8. Reproduce the CI proof locally: `make flagship-proof`. The verdict and artifacts land under `artifacts/latest/`.
@@ -206,6 +207,8 @@ Document these instead of guessing:
 - `landing/.next/` and `landing/node_modules/` are present in the working tree. Treat them as generated local artifacts, not source.
 - The console at `landing/app/console/page.tsx` calls the Axum API at `http://localhost:8081`. When the API is offline, it falls back to a typed bundled replica and surfaces a "Demo data fallback" banner. Audit and SSE streams are always labeled as mock data in the response payload (`isMock: true`, `source: "mock"`).
 - Drift demo commands (`make demo-drift-conveyor`, `make demo-drift-printhead`, `make demo-drift-halt`) target `127.0.0.1:5502`, which only works after `make demo` port-forwards the mock PLC service.
+- Halt marks an IndustrialPLC Failed. It is an operator status, not a certified emergency stop. Physical PLC validation is pending; proofs use the mock PLC or an in-process Modbus peer.
+- Minimum Kubernetes is 1.28 (`docs/SUPPORT.md`, chart `kubeVersion`). Minimum Rust is the workspace `rust-version`. `make helm-install-proof` needs Docker, kind, kubectl, Helm, and jq.
 
 ## Verification Guidance
 

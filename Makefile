@@ -91,6 +91,10 @@ helm-install: ## Install the chart into the current cluster
 helm-uninstall: ## Uninstall the chart
 	helm uninstall setpoint --namespace $(NAMESPACE) || true
 
+.PHONY: helm-install-proof
+helm-install-proof: ## Install the chart on a clean kind 1.28 cluster and fail over the lease
+	./scripts/helm-install-proof.sh
+
 # ---- Local demo ----
 
 .PHONY: demo

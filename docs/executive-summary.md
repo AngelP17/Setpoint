@@ -24,9 +24,9 @@ detects drift, and applies a per-register remediation policy:
 - **Auto** — write the desired value back. For drift you want silently fixed.
 - **Alert** — emit a Warning event and bump a metric, but do not write.
   For drift that needs a human at the panel.
-- **Halt** — mark the resource `Failed` and stop reconciling. For drift that
-  should never be auto-corrected because the cost of being wrong is worse
-  than the cost of waiting.
+- **Halt** — mark the resource `Failed` and do not write the register. For
+  drift that should never be auto-corrected. Halt is an operator status, not
+  a safety-certified industrial emergency stop.
 
 Per-register policies live next to the register they govern, so the
 "conveyor belt can self-correct, the print head needs a human" rule is

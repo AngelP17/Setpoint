@@ -236,6 +236,51 @@ mod tests {
     }
 
     #[test]
+    fn restarted_operator_uses_the_persisted_cooldown_and_spec() {
+        let mut ctx = PolicyContext {
+            plc_name: "test-plc".into(),
+            register_name: "reg1".into(),
+            desired_value: 100,
+            current_value: 80,
+            strategy: RemediationStrategy::Auto,
+            last_correction_at: Some(Utc::now() - Duration::seconds(5)),
+            corrections_last_hour: 1,
+            max_corrections_per_hour: 5,
+            cooldown_secs: 30,
+        };
+        assert!(matches!(
+            PolicyEngine::evaluate(&ctx),
+            PolicyDecision::Skip { .. }
+        ));
+
+        ctx.last_correction_at = Some(Utc::now() - Duration::seconds(60));
+        ctx.desired_value = 70;
+        match PolicyEngine::evaluate(&ctx) {
+            PolicyDecision::Correct { desired_value, .. } => assert_eq!(desired_value, 70),
+            other => panic!("restart must correct toward the spec, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn restarted_halt_policy_does_not_write() {
+        let ctx = PolicyContext {
+            plc_name: "test-plc".into(),
+            register_name: "reg1".into(),
+            desired_value: 100,
+            current_value: 1,
+            strategy: RemediationStrategy::Halt,
+            last_correction_at: None,
+            corrections_last_hour: 0,
+            max_corrections_per_hour: 5,
+            cooldown_secs: 0,
+        };
+        assert!(!matches!(
+            PolicyEngine::evaluate(&ctx),
+            PolicyDecision::Correct { .. }
+        ));
+    }
+
+    #[test]
     fn future_correction_timestamp_fails_closed() {
         let ctx = PolicyContext {
             plc_name: "test-plc".into(),

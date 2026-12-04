@@ -179,7 +179,7 @@ function scadaReducer(state: SCADAState, action: SCADAAction): SCADAState {
         id: nextId(),
         time: getTimestamp(),
         level: "FAIL",
-        message: `CRITICAL: policy=Halt triggered on reactor-temp. Marking IndustrialPLC Failed.`,
+        message: `policy=Halt on reactor-temp. Marking IndustrialPLC Failed. Not a certified emergency stop.`,
       };
       return {
         ...state,
@@ -286,7 +286,7 @@ export function SCADAConsole() {
             Watch the same fault trigger three different responses.
           </h2>
           <p className="mt-3 max-w-[60ch] text-pretty text-base leading-relaxed text-ink-300">
-            Auto corrects. Alert reports. Halt fails fast. This sandbox keeps the page grounded in the actual safety model instead of abstract product copy.
+            Auto corrects. Alert reports. Halt marks the resource Failed. Halt is an operator status, not a safety-certified industrial emergency stop. This sandbox uses a simulated PLC. Physical PLC validation is pending.
           </p>
         </div>
 

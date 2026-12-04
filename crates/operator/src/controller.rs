@@ -1,6 +1,7 @@
 use crate::crd::{IndustrialPLC, IndustrialPLCStatus, RemediationStrategy};
 use crate::metrics::OperatorMetrics;
 use crate::plc_client::{build_adapter, PLCAdapter};
+use crate::reconcile_safety::{admit_reconcile, gate_auto_write, WriteGate};
 use chrono::{DateTime, Utc};
 use kube::api::{Api, Patch, PatchParams};
 use kube::runtime::controller::Action;
@@ -27,8 +28,8 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
     let name = plc.name_any();
     let namespace = plc.namespace().unwrap_or_default();
 
-    // Check if we are the leader
-    if !crate::leader::is_leader() {
+    // Followers must not touch the device. Leadership is a lease, not process memory.
+    if !admit_reconcile(crate::leader::is_leader()) {
         info!(
             "Not the lease leader, skipping reconciliation for PLC: {}/{}",
             namespace, name
@@ -52,13 +53,13 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
     if let Some(_deletion_timestamp) = &plc.metadata.deletion_timestamp {
         info!("Deleting PLC resource: {}/{}", namespace, name);
 
-        // Log a final zero-trust audit block documenting deletion
-        let audit_block =
-            crate::crypto::generate_audit_block(name.clone(), Vec::new(), "Deleted".to_string());
-        info!(
-            "Zero-Trust deletion audit block generated: hash={}",
-            audit_block.hash
-        );
+        // Keep the finalizer until the deletion record is on disk and in the ConfigMap.
+        let audit_block = crate::crypto::ensure_deletion_block(&name)
+            .map_err(|err| Error::Audit(err.to_string()))?;
+        crate::audit_retention::retain_deletion_event(&ctx.client, &namespace, &audit_block)
+            .await
+            .map_err(Error::Audit)?;
+        info!("Deletion audit block retained: hash={}", audit_block.hash);
 
         // Remove the finalizer
         let mut finalizers = plc.metadata.finalizers.clone().unwrap_or_default();
@@ -140,9 +141,15 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         }
     }
 
+    let observed_generation = plc.metadata.generation.unwrap_or(0);
+
     // Reconcile each register
     for register_spec in &plc.spec.registers {
-        if let Err(e) = reconcile_register(
+        match reconcile_register(
+            &ObservedSpec {
+                api: &api,
+                generation: observed_generation,
+            },
             &name,
             register_spec,
             plc_client.as_ref(),
@@ -152,10 +159,20 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         )
         .await
         {
-            warn!(
-                "Register '{}' reconcile error on PLC {}/{}: {}",
-                register_spec.name, namespace, name, e
-            );
+            Ok(RegisterStep::Done) => {}
+            Ok(RegisterStep::SpecChanged) => {
+                info!(
+                    "Spec for {}/{} changed during reconcile; skipping writes until the next pass",
+                    namespace, name
+                );
+                return Ok(Action::requeue(Duration::from_secs(1)));
+            }
+            Err(err) => {
+                warn!(
+                    "Register '{}' reconcile error on PLC {}/{}: {}",
+                    register_spec.name, namespace, name, err
+                );
+            }
         }
     }
 
@@ -186,7 +203,8 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
     };
 
     let audit_block =
-        crate::crypto::generate_audit_block(name.clone(), audit_registers, action_taken);
+        crate::crypto::generate_audit_block(name.clone(), audit_registers, action_taken)
+            .map_err(|err| Error::Audit(err.to_string()))?;
 
     info!(
         "Cryptographic Audit Block generated: hash={}, prev_hash={}, signature={}",
@@ -213,14 +231,25 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
 }
 
 /// Reconcile a single register against the PLC.
+enum RegisterStep {
+    Done,
+    SpecChanged,
+}
+
+struct ObservedSpec<'a> {
+    api: &'a Api<IndustrialPLC>,
+    generation: i64,
+}
+
 async fn reconcile_register(
+    observed: &ObservedSpec<'_>,
     plc_name: &str,
     register_spec: &crate::crd::RegisterSpec,
     plc_client: &dyn PLCAdapter,
     status: &mut IndustrialPLCStatus,
     recorder: &Recorder,
     metrics: &OperatorMetrics,
-) -> Result<(), Error> {
+) -> Result<RegisterStep, Error> {
     let reg_name = &register_spec.name;
     let strategy = &register_spec.remediation.strategy;
     let strategy_label = strategy_label(strategy);
@@ -341,19 +370,37 @@ async fn reconcile_register(
                 .await
                 .ok();
 
-            apply_auto_correction(
-                plc_name,
-                register_spec,
-                plc_client,
-                status,
-                recorder,
-                metrics,
-            )
-            .await?;
+            let fresh = observed.api.get(plc_name).await.map_err(Error::Kube)?;
+            let latest_generation = fresh.metadata.generation.unwrap_or(observed.generation);
+            let latest_desired = fresh
+                .spec
+                .registers
+                .iter()
+                .find(|register| &register.name == reg_name)
+                .map(|register| register.desired_value);
+            match gate_auto_write(
+                observed.generation,
+                latest_generation,
+                register_spec.desired_value,
+                latest_desired,
+            ) {
+                WriteGate::Apply(_) => {
+                    apply_auto_correction(
+                        plc_name,
+                        register_spec,
+                        plc_client,
+                        status,
+                        recorder,
+                        metrics,
+                    )
+                    .await?;
+                }
+                WriteGate::Stale => return Ok(RegisterStep::SpecChanged),
+            }
         }
     }
 
-    Ok(())
+    Ok(RegisterStep::Done)
 }
 
 async fn apply_auto_correction(
@@ -445,4 +492,7 @@ pub enum Error {
 
     #[error("PLC client error: {0}")]
     PlcClient(#[from] anyhow::Error),
+
+    #[error("Audit retention error: {0}")]
+    Audit(String),
 }

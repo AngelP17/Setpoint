@@ -39,6 +39,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace --all-targets
 
+  msrv:
+    name: rust 1.88
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - name: Install OpenSSL
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+      - name: Test on the minimum supported Rust
+        run: cargo test --workspace --all-targets
+
   build:
     name: build
     runs-on: ubuntu-latest

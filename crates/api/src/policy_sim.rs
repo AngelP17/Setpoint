@@ -70,7 +70,7 @@ pub fn map_decision(req: &SimulationRequest, decision: PolicyDecision) -> Simula
         ),
         PolicyDecision::Halt { reason } => (
             "System Halt".to_string(),
-            "Mark IndustrialPLC Failed, halt operational line".to_string(),
+            "Mark the IndustrialPLC Failed. This is an operator status, not a safety-certified emergency stop.".to_string(),
             reason,
             "High / Critical".to_string(),
             "halt",
@@ -150,6 +150,7 @@ mod tests {
         let out = evaluate(&r);
         assert_eq!(out.decision, "halt");
         assert!(out.risk.contains("Critical"));
+        assert!(out.action.contains("not a safety-certified emergency stop"));
     }
 
     #[test]

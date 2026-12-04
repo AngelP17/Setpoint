@@ -76,7 +76,7 @@ export function ProofView({
                       : "text-zinc-400"
                 }`}
               >
-                {proof.verdict === "PASS" ? "Verifiably certified" : proof.verdict === "FAIL" ? "Invariant violated" : "Awaiting run"}
+                {proof.verdict === "PASS" ? "Simulated proof passed" : proof.verdict === "FAIL" ? "Invariant violated" : "Awaiting run"}
               </div>
               <div className="mt-1.5 text-2xl font-bold tracking-tight text-zinc-50">
                 {proof.verdict}
@@ -131,7 +131,7 @@ export function ProofView({
 
           <p className="mt-6 border-t border-zinc-900 pt-4 text-[11px] leading-relaxed text-zinc-500">
             The flagship proof enforces strict invariants: any write to an Alert-only register
-            fails the verification suite. Run <code className="font-mono text-zinc-300">make flagship-proof</code> to refresh.
+            fails the verification suite. Halt marks the resource Failed. It is an operator status, not a safety-certified emergency stop. Physical PLC validation is pending. Run <code className="font-mono text-zinc-300">make flagship-proof</code> to refresh.
           </p>
         </Card>
 

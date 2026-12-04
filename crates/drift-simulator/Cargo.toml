@@ -2,6 +2,7 @@
 name = "drift-simulator"
 version = "0.2.0"
 edition = "2021"
+rust-version.workspace = true
 description = "Setpoint drift simulator - injects deterministic register drift to exercise the operator's remediation policies"
 license = "MIT"
 repository = "https://github.com/apinzon/setpoint-operator"

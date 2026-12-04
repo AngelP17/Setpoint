@@ -36,7 +36,9 @@ The desired state of every register is git-tracked YAML. The operator
 polls the live device, detects drift, and applies the per-register
 remediation policy. **Auto** silently writes the desired value back;
 **Alert** emits a `Warning DriftDetected` event and bumps a metric
-but does not write; **Halt** marks the resource `Failed`.
+but does not write; **Halt** marks the resource `Failed`. Halt is an
+operator status, not a safety-certified industrial emergency stop.
+Physical PLC validation is pending; the proofs below use a simulated device.
 
 ## Run the flagship proof
 
@@ -200,7 +202,8 @@ make demo             # start local demo environment
 make demo-cleanup     # stop demo resources and local processes
 make demo-drift-conveyor   # inject drift into the Auto conveyor register
 make demo-drift-printhead  # inject drift into the Alert print-head register
-make demo-drift-halt       # trigger the Halt safety fault
+make demo-drift-halt       # Halt policy: mark the IndustrialPLC Failed
+make helm-install-proof    # clean kind 1.28 install, then lease failover
 make flagship-proof   # run the proof end to end
 make proof-cleanup    # clean resources created by the proof
 make proof-report     # regenerate report from captured artifacts
@@ -365,6 +368,6 @@ or behavior claims tied to the end-to-end demo.
 
 MIT. See [LICENSE](LICENSE).
 
-The CI matrix runs separate disposable kind clusters for Auto, Alert and Halt. Run locally after `kind create cluster --name setpoint-e2e`: `make flagship-proof` (Alert); override `PROOF_POLICY=Auto DRIFT_REGISTER=4001 DRIFT_VALUE=3500` or `PROOF_POLICY=Halt DRIFT_REGISTER=4003 DRIFT_VALUE=1`. No hardware safety certification is claimed.
+The CI matrix runs separate disposable kind clusters for Auto, Alert and Halt. Run locally after `kind create cluster --name setpoint-e2e`: `make flagship-proof` (Alert); override `PROOF_POLICY=Auto DRIFT_REGISTER=4001 DRIFT_VALUE=3500` or `PROOF_POLICY=Halt DRIFT_REGISTER=4003 DRIFT_VALUE=1`. Halt is an operator status, not a safety-certified emergency stop. Physical PLC validation is pending. Supported versions are in [docs/SUPPORT.md](docs/SUPPORT.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, policy proof commands and pull request expectations.

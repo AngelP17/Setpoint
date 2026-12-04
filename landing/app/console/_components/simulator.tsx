@@ -43,7 +43,8 @@ const offlineFallback = (form: FormState): SimulationResponse => {
   if (form.strategy === "Halt") {
     return {
       verdict: "System Halt",
-      action: "Mark IndustrialPLC Failed, halt operational line",
+      action:
+        "Mark the IndustrialPLC Failed. This is an operator status, not a safety-certified emergency stop.",
       reason: `Halt strategy: drift detected (desired ${form.desiredValue}, actual ${form.currentValue}).`,
       risk: "Critical",
     };
@@ -275,13 +276,13 @@ export function SimulatorView() {
               disabled={submitting}
               className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 font-bold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
             >
-              {submitting ? "Evaluating…" : "Evaluate safety engine"}
+              {submitting ? "Evaluating…" : "Evaluate policy"}
             </button>
           </div>
         </Card>
 
         <Card
-          title="Safety engine verdict"
+          title="Policy verdict"
           description={apiState === "demo" ? "Sourced from the bundled replica (api offline)." : "Sourced from /api/simulate-policy."}
           className="lg:col-span-7"
         >

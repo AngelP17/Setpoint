@@ -26,6 +26,7 @@ podLabels: {}
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 1000
+  fsGroup: 1000
 
 securityContext:
   allowPrivilegeEscalation: false
@@ -70,6 +71,12 @@ affinity: {}
 config:
   logLevel: "info"
   metricsPort: 8080
+
+# Deletion audit records are appended under dir (process restart on the same
+# pod) and copied into a ConfigMap (survives pod replacement).
+audit:
+  dir: /var/lib/setpoint/audit
+  configMapName: setpoint-audit-ledger
 
 # Prometheus ServiceMonitor
 serviceMonitor:
