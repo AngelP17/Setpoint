@@ -25,7 +25,7 @@ Run `make flagship-proof` against a disposable kind cluster. CI uploads evidence
 |---|---|---|
 | A Kubernetes Lease controls operator leadership | `crates/operator/src/leader.rs`; failover script | Unit-tested for two holders, expiry, and a lost compare-and-swap. The kind job deletes the holder pod and waits for a new `holderIdentity`. |
 | Halt changes the resource phase to Failed | `scripts/aggregate-proof.sh`, Halt job in `.github/workflows/e2e-proof.yml` | Asserted by the simulated policy proof. Not a certified emergency stop. |
-| Deletion creates a durable audit record | file ledger plus ConfigMap `setpoint-audit-ledger` | The finalizer stays until `ensure_deletion_block` has fsynced and `retain_deletion_event` has stored the signed record. |
+| Deletion creates a durable audit record | file ledger plus ConfigMap `setpoint-audit-ledger` | The finalizer stays until `ensure_deletion_block` has fsynced and `retain_deletion_event` has stored the signed record. The ledger key is namespace, name, and UID. The ConfigMap update is a resourceVersion replace, and a conflict re-merges. |
 | `setpoint_drift_events_total` is exported | `crates/operator/src/metrics.rs`, `prometheus-metrics.txt` from the proof | Implemented. Inspect the uploaded artifact for a run. |
 | Rust and Kubernetes version support | `docs/SUPPORT.md` | Minimum Kubernetes is 1.28. Minimum Rust is the workspace `rust-version`, exercised by the `msrv` CI job. |
 

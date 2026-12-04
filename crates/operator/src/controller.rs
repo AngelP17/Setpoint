@@ -54,7 +54,12 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         info!("Deleting PLC resource: {}/{}", namespace, name);
 
         // Keep the finalizer until the deletion record is on disk and in the ConfigMap.
-        let audit_block = crate::crypto::ensure_deletion_block(&name)
+        let identity = crate::crypto::ResourceIdentity {
+            namespace: namespace.clone(),
+            name: name.clone(),
+            uid: plc.metadata.uid.clone().unwrap_or_default(),
+        };
+        let audit_block = crate::crypto::ensure_deletion_block(&identity)
             .map_err(|err| Error::Audit(err.to_string()))?;
         crate::audit_retention::retain_deletion_event(&ctx.client, &namespace, &audit_block)
             .await
@@ -165,6 +170,9 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
                     "Spec for {}/{} changed during reconcile; skipping writes until the next pass",
                     namespace, name
                 );
+                // Earlier registers in this pass may already have been corrected.
+                // Save their cooldown bookkeeping before skipping the rest.
+                update_status(&api, &name, status).await?;
                 return Ok(Action::requeue(Duration::from_secs(1)));
             }
             Err(err) => {
@@ -202,9 +210,16 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         "Reconciled".to_string()
     };
 
-    let audit_block =
-        crate::crypto::generate_audit_block(name.clone(), audit_registers, action_taken)
-            .map_err(|err| Error::Audit(err.to_string()))?;
+    let audit_block = crate::crypto::generate_audit_block(
+        &crate::crypto::ResourceIdentity {
+            namespace: namespace.clone(),
+            name: name.clone(),
+            uid: plc.metadata.uid.clone().unwrap_or_default(),
+        },
+        audit_registers,
+        action_taken,
+    )
+    .map_err(|err| Error::Audit(err.to_string()))?;
 
     info!(
         "Cryptographic Audit Block generated: hash={}, prev_hash={}, signature={}",
