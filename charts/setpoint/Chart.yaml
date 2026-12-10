@@ -12,9 +12,9 @@ keywords:
   - operator
   - gitops
   - setpoint
-home: https://github.com/apinzon/setpoint-operator
+home: https://github.com/AngelP17/Setpoint
 sources:
-  - https://github.com/apinzon/setpoint-operator
+  - https://github.com/AngelP17/Setpoint
 maintainers:
   - name: Setpoint Maintainers
-    email: apinzon@example.com
+    url: https://github.com/AngelP17

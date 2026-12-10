@@ -5,7 +5,7 @@ edition = "2021"
 rust-version.workspace = true
 description = "Mock Modbus TCP server for Setpoint development and proof runs"
 license = "MIT"
-repository = "https://github.com/apinzon/setpoint-operator"
+repository = "https://github.com/AngelP17/Setpoint"
 
 [dependencies]
 tokio = { workspace = true }

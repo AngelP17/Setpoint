@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   title: "Setpoint | GitOps for the factory floor",
   description:
     "Setpoint is a Kubernetes operator that reconciles Modbus PLC registers the way Argo CD reconciles manifests. Drift detected, drift corrected, audit logged.",
-  metadataBase: new URL("https://github.com/apinzon/setpoint-operator"),
+  metadataBase: new URL("https://github.com/AngelP17/Setpoint"),
   openGraph: {
     title: "Setpoint | GitOps for the factory floor",
     description:

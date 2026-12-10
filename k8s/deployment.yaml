@@ -22,7 +22,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: setpoint
-          image: ghcr.io/apinzon/setpoint-operator:latest
+          image: ghcr.io/angelp17/setpoint-operator:latest
           imagePullPolicy: IfNotPresent
           securityContext:
             readOnlyRootFilesystem: true

@@ -12,8 +12,8 @@ members = [
 version = "0.2.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/apinzon/setpoint-operator"
-homepage = "https://github.com/apinzon/setpoint-operator"
+repository = "https://github.com/AngelP17/Setpoint"
+homepage = "https://github.com/AngelP17/Setpoint"
 authors = ["Setpoint Maintainers"]
 rust-version = "1.88"
 

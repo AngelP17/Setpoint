@@ -27,14 +27,14 @@ export function GitHubCTA() {
           <div className="md:col-span-5">
             <div className="flex flex-col items-start gap-3 md:items-end">
               <a
-                href="https://github.com/apinzon/setpoint-operator"
+                href="https://github.com/AngelP17/Setpoint"
                 className="group inline-flex items-center gap-3 rounded-pill bg-arc-500 px-6 py-3 text-sm font-medium text-ink-50 transition hover:-translate-y-px active:scale-[0.98] duration-200 glow-arc"
               >
                 View repository
                 <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" weight="bold" />
               </a>
               <span className="font-mono text-[11px] text-ink-400">
-                apinzon/setpoint-operator | MIT
+                AngelP17/Setpoint | MIT
               </span>
             </div>
           </div>

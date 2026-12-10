@@ -7,10 +7,10 @@ export function Footer() {
           <span>gitops for the factory floor</span>
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-mono text-xs">
-          <a href="https://github.com/apinzon/setpoint-operator" className="transition-colors hover:text-ink-100">github</a>
-          <a href="https://github.com/apinzon/setpoint-operator/blob/main/docs/adr" className="transition-colors hover:text-ink-100">adr</a>
-          <a href="https://github.com/apinzon/setpoint-operator/blob/main/docs/proof.md" className="transition-colors hover:text-ink-100">proof.md</a>
-          <a href="https://github.com/apinzon/setpoint-operator/blob/main/LICENSE" className="transition-colors hover:text-ink-100">mit</a>
+          <a href="https://github.com/AngelP17/Setpoint" className="transition-colors hover:text-ink-100">github</a>
+          <a href="https://github.com/AngelP17/Setpoint/blob/main/docs/adr" className="transition-colors hover:text-ink-100">adr</a>
+          <a href="https://github.com/AngelP17/Setpoint/blob/main/docs/proof.md" className="transition-colors hover:text-ink-100">proof.md</a>
+          <a href="https://github.com/AngelP17/Setpoint/blob/main/LICENSE" className="transition-colors hover:text-ink-100">mit</a>
         </div>
       </div>
     </footer>
