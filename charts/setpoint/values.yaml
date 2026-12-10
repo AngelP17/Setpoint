@@ -7,7 +7,7 @@ crd:
 replicaCount: 1
 
 image:
-  repository: ghcr.io/apinzon/setpoint-operator
+  repository: ghcr.io/angelp17/setpoint-operator
   pullPolicy: IfNotPresent
   tag: "0.2.0"
 

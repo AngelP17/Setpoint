@@ -7,7 +7,7 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-REGISTRY    ?= ghcr.io/apinzon
+REGISTRY    ?= ghcr.io/angelp17
 OPERATOR_IMG ?= $(REGISTRY)/setpoint-operator
 MOCK_IMG    ?= $(REGISTRY)/setpoint-mock-plc
 VERSION     ?= 0.2.0

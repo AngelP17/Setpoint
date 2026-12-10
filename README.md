@@ -99,9 +99,17 @@ The screenshots above are static captures committed under
 
 ### Helm
 
+The chart is not published to a Helm repository yet, so install it from
+this checkout with a locally built image (the same path the
+`helm install` CI workflow exercises on kind):
+
 ```sh
-helm repo add setpoint https://apinzon.github.io/setpoint-operator
-helm install setpoint setpoint/setpoint
+docker build -t setpoint-operator:latest -f Dockerfile.operator .
+kind load docker-image setpoint-operator:latest   # or push to your own registry
+helm install setpoint ./charts/setpoint \
+  --set image.repository=setpoint-operator \
+  --set image.tag=latest \
+  --set image.pullPolicy=IfNotPresent
 ```
 
 ### Raw manifests

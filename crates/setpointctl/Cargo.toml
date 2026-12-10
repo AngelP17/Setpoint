@@ -5,7 +5,7 @@ edition = "2021"
 rust-version.workspace = true
 description = "Setpoint CLI - reconcile industrial PLCs from the command line"
 license = "MIT"
-repository = "https://github.com/apinzon/setpoint-operator"
+repository = "https://github.com/AngelP17/Setpoint"
 
 [[bin]]
 name = "setpointctl"

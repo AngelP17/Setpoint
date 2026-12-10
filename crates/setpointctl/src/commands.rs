@@ -319,7 +319,7 @@ pub async fn cmd_version() -> Result<()> {
 
     println!("Version: {}", env!("CARGO_PKG_VERSION").green());
     println!("Description: Setpoint CLI - reconcile industrial PLCs via GitOps");
-    println!("Repository: https://github.com/apinzon/setpoint-operator");
+    println!("Repository: https://github.com/AngelP17/Setpoint");
     println!();
     println!("Stack:");
     println!("  - Rust 2021 Edition");

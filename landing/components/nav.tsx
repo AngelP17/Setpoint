@@ -24,7 +24,7 @@ export function Nav() {
         <div className="flex items-center gap-3">
           <ThemeToggle />
           <a
-            href="https://github.com/apinzon/setpoint-operator"
+            href="https://github.com/AngelP17/Setpoint"
             className="group inline-flex items-center gap-2 rounded-pill border border-ink-600 bg-ink-800/60 px-4 py-2 font-mono text-xs text-ink-100 transition hover:border-arc-400/50 hover:bg-ink-800 active:scale-[0.98] duration-200"
           >
             <GitBranch className="h-3.5 w-3.5" weight="bold" />
