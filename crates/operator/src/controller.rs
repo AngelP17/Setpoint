@@ -7,6 +7,8 @@ use kube::api::{Api, Patch, PatchParams};
 use kube::runtime::controller::Action;
 use kube::runtime::events::{Event, EventType, Recorder, Reporter};
 use kube::{Client, Resource, ResourceExt};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -502,6 +504,18 @@ async fn update_status(
     Ok(())
 }
 
+/// Hash of everything that should start a reconcile right away. The API server raises the
+/// generation on spec changes and deletion, not on status patches. `setpointctl sync` and the
+/// console ask for a pass by setting an annotation. The UID covers a resource recreated under
+/// the same name.
+pub fn reconcile_trigger(plc: &IndustrialPLC) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    plc.metadata.uid.hash(&mut hasher);
+    plc.metadata.generation.hash(&mut hasher);
+    plc.metadata.annotations.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 /// Error policy for failed reconciliations
 pub fn error_policy(_plc: Arc<IndustrialPLC>, error: &Error, _ctx: Arc<Context>) -> Action {
     error!("Reconciliation failed: {:?}", error);
@@ -521,4 +535,65 @@ pub enum Error {
 
     #[error("Audit retention error: {0}")]
     Audit(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plc() -> IndustrialPLC {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "setpoint.io/v1",
+            "kind": "IndustrialPLC",
+            "metadata": { "name": "line-1", "uid": "a", "generation": 1, "resourceVersion": "10" },
+            "spec": {
+                "deviceAddress": "127.0.0.1",
+                "port": 5502,
+                "registers": [{
+                    "name": "speed",
+                    "address": 4001,
+                    "desiredValue": 2500,
+                    "remediation": { "strategy": "Alert", "pollIntervalSecs": 5 }
+                }]
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_status_patch_does_not_trigger_another_reconcile() {
+        let before = plc();
+        let mut after = before.clone();
+        after.metadata.resource_version = Some("11".to_string());
+        let mut status = IndustrialPLCStatus::new(&after.spec);
+        status.mark_drift("speed", 2500, 9999);
+        after.status = Some(status);
+        assert_eq!(reconcile_trigger(&before), reconcile_trigger(&after));
+    }
+
+    #[test]
+    fn a_spec_change_or_a_recreated_resource_triggers_a_reconcile() {
+        let before = plc();
+        let mut edited = before.clone();
+        edited.metadata.generation = Some(2);
+        assert_ne!(reconcile_trigger(&before), reconcile_trigger(&edited));
+
+        let mut recreated = before.clone();
+        recreated.metadata.uid = Some("b".to_string());
+        assert_ne!(reconcile_trigger(&before), reconcile_trigger(&recreated));
+    }
+
+    #[test]
+    fn a_manual_sync_request_triggers_a_reconcile() {
+        let before = plc();
+        let mut synced = before.clone();
+        synced.metadata.annotations = Some(
+            [(
+                "setpoint.io/last-sync-request".to_string(),
+                "now".to_string(),
+            )]
+            .into(),
+        );
+        assert_ne!(reconcile_trigger(&before), reconcile_trigger(&synced));
+    }
 }

@@ -129,7 +129,7 @@ demo: build-debug ## Start the entire unified flagship demo environment (Kind, O
 	@echo "Active drift injection commands:"
 	@echo "  - make demo-drift-conveyor  (Auto strategy: automatically corrected)"
 	@echo "  - make demo-drift-printhead (Alert strategy: monitored and logged)"
-	@echo "  - make demo-drift-halt      (Halt strategy: system lock & safety alarm)"
+	@echo "  - make demo-drift-halt      (Halt strategy: resource marked Failed, no write)"
 	@echo ""
 	@echo "To stop and clean up everything: make demo-cleanup"
 	@echo "=================================================================="

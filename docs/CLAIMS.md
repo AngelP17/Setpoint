@@ -7,6 +7,7 @@ Halt marks the `IndustrialPLC` phase `Failed`. It is an operator status, not a s
 | Claim | Implementation | Evidence |
 |---|---|---|
 | Per-register Auto/Alert/Halt policy | `crates/operator/src/policy.rs` | Rust unit tests |
+| Each resource is polled at its `pollIntervalSecs`, not on the operator's own status writes | `reconcile_trigger` in `controller.rs`; drift-event limit in `scripts/aggregate-proof.sh` | `a_status_patch_does_not_trigger_another_reconcile`, `a_manual_sync_request_triggers_a_reconcile`; every kind proof run |
 | Alert drift detected on the injected register | `scripts/aggregate-proof.sh` | `drift-after.json` |
 | Alert policy does not write in the tested scenario | `scripts/modbus-proof.py`; mock PLC write-attempt log | `plc-readback.json`, `mock-plc.log`, `proof.json` |
 | Prometheus exposure | `crates/operator/src/metrics.rs` | `prometheus-metrics.txt` |
@@ -19,7 +20,7 @@ Halt marks the `IndustrialPLC` phase `Failed`. It is an operator status, not a s
 | Helm install on a clean cluster | `scripts/helm-install-proof.sh`, `.github/workflows/helm-install.yml` | `artifacts/helm-install/proof.json` |
 | Physical PLC validation | — | **Pending.** Current claims are simulated. |
 
-Run `make flagship-proof` against a disposable kind cluster. CI uploads evidence on failure and success. The CI matrix independently exercises all three policies in separate simulated clusters. Auto requires one correction and restoration; Alert/Halt require exactly one write attempt (injection) and persistent drift. Halt also requires Failed status. All three policy jobs passed in [run 46988705127](https://github.com/AngelP17/Setpoint/actions/runs/46988705127) at commit `2909f30`. The combined-verdict job validates the artifact schema, policy, register, commit and expected write count for every policy and fails if a result is absent or the matrix fails.
+Run `make flagship-proof` against a disposable kind cluster named `setpoint-e2e`. CI uploads evidence on failure and success. The CI matrix independently exercises all three policies in separate simulated clusters. Auto requires one correction and restoration; Alert/Halt require exactly one write attempt (injection) and persistent drift. Halt also requires Failed status. All three policy jobs passed in [run 46988705127](https://github.com/AngelP17/Setpoint/actions/runs/46988705127) at commit `2909f30`. The combined-verdict job validates the artifact schema, policy, register, commit and expected write count for every policy and fails if a result is absent or the matrix fails.
 
 | Claim | Evidence | Status |
 |---|---|---|

@@ -50,6 +50,9 @@ REASONS=()
 reject() { VERDICT="FAIL"; REASONS+=("$1"); }
 if ! jq -e '.inSync == true and .currentValue != null' <<<"$b" >/dev/null; then reject "Target register not in sync initially"; fi
 if ! jq -e --argjson before "$(jq '.driftEvents' <<<"$b")" '.driftEvents > $before' <<<"$a" >/dev/null; then reject "No drift detected on target"; fi
+# The registers poll every 5 s. A higher count means the operator reconciles on its own status writes.
+NEW_DRIFT_EVENTS=$(jq -n --argjson b "$(jq '.driftEvents' <<<"$b")" --argjson a "$(jq '.driftEvents' <<<"$a")" '$a - $b')
+if (( NEW_DRIFT_EVENTS > ${MAX_DRIFT_EVENTS:-30} )); then reject "$NEW_DRIFT_EVENTS drift events: operator is polling faster than pollIntervalSecs"; fi
 if [[ "$ALERT_OVERCORRECTED" -ne 0 ]]; then reject "Alert policy was auto-corrected"; fi
 case "$POLICY" in
     Auto)

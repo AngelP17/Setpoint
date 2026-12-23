@@ -1,13 +1,12 @@
 # AGENTS.md
 
-This repository builds and demos **Setpoint**, a Rust workspace for a Kubernetes operator, supporting CLI/tools, deployment manifests, proof scripts, and a Next.js landing/demo UI. The folder name still contains `fabgitops`, but current product-facing docs and package names use `Setpoint`.
+This repository builds and demos **Setpoint**, a Rust workspace for a Kubernetes operator, supporting CLI/tools, deployment manifests, proof scripts, and a Next.js landing/demo UI.
 
 Read this file before planning or editing. It is meant to reduce avoidable stops in future Codex sessions.
 
 ## Project Snapshot
 
 - Product name: `Setpoint`
-- Repo/workspace root: `/Users/apinzon/Desktop/Projects/fabgitops`
 - Main languages: Rust, Bash, YAML, TypeScript
 - Main surfaces:
   - `crates/operator`: Kubernetes operator and shared CRD/status/policy logic
@@ -105,7 +104,7 @@ Notes:
 - There is no dedicated root JS/TS task runner.
 - The landing app uses Next.js 15, React 19, Tailwind v4, and `motion`.
 - `make demo` boots the operator, mock PLC, the Axum API on port 8081, and the Next.js dev server on port 3000. The console at `/console` calls the API and falls back to a typed bundled replica when the API is unreachable.
-- `/api/audit` and `/api/stream/events` currently serve a clearly labeled mock payload (`isMock: true`, `source: "mock"`) so the console can render the verification surface end-to-end. The audit response includes a `note` field describing the mock contract.
+- `/api/stream/events` always serves a labeled mock payload. `/api/audit` returns the operator's chain when `localhost:8080/audit` answers, and otherwise an empty chain with `isMock: true`.
 
 ## Flagship Demo Path
 
@@ -136,14 +135,14 @@ This is the path a reviewer can run end-to-end. Each step lists the commands dis
 5. Open `http://localhost:3000/` for the marketing page and `http://localhost:3000/console` for the live console. The console will show whether it is reading the Axum API or the bundled replica.
 6. From a second terminal, exercise the per-policy drift injectors:
    ```sh
-   make demo-drift-conveyor   # Auto strategy: operator silently corrects
+   make demo-drift-conveyor   # Auto strategy: operator writes the value back
    make demo-drift-printhead  # Alert strategy: detected, never written
    make demo-drift-halt       # Halt strategy: IndustrialPLC marked Failed (operator status, not a certified emergency stop)
    ```
 7. Tear down: `make demo-cleanup`.
 8. Reproduce the CI proof locally: `make flagship-proof`. The verdict and artifacts land under `artifacts/latest/`.
 
-If `kind` is not installed, `make flagship-proof` still runs against the current `kubectl` context (the proof script gracefully degrades when the cluster is not a `kind` cluster).
+`make flagship-proof` needs an existing kind cluster named `setpoint-e2e` and refuses any other context. `make demo` needs a cluster with the images from `make build-images-local` loaded.
 
 ## Expected Tooling
 
@@ -199,13 +198,9 @@ If the task is documentation-only, do not change runtime behavior in these areas
 
 Document these instead of guessing:
 
-- The repo root directory is `fabgitops`, but the software is branded as `Setpoint`.
-- `README.md` says the repo layout includes `scripts/capture-metrics.sh` and `scripts/generate-report.sh`, but `scripts/aggregate-proof.sh` is also part of the proof pipeline and should be considered part of the workflow.
-- `crates/api/Cargo.toml` still points `repository` to `https://github.com/AngelP17/fabgitops`, while most other crates point to `https://github.com/apinzon/setpoint-operator`.
 - `landing/app/globals.css` imports Google Fonts via `@import`; keep existing behavior unless the task explicitly includes frontend implementation changes.
 - `landing/package.json` exposes `lint`, but there is no separate ESLint config file in the repo root. Verify the command before documenting strong guarantees.
-- `landing/.next/` and `landing/node_modules/` are present in the working tree. Treat them as generated local artifacts, not source.
-- The console at `landing/app/console/page.tsx` calls the Axum API at `http://localhost:8081`. When the API is offline, it falls back to a typed bundled replica and surfaces a "Demo data fallback" banner. Audit and SSE streams are always labeled as mock data in the response payload (`isMock: true`, `source: "mock"`).
+- The console at `landing/app/console/page.tsx` calls the Axum API at `http://localhost:8081`. When the API is offline, it falls back to a typed bundled replica and surfaces a "Demo data fallback" banner. The SSE stream is always mock data; audit is live when the operator is reachable. Both responses say which.
 - Drift demo commands (`make demo-drift-conveyor`, `make demo-drift-printhead`, `make demo-drift-halt`) target `127.0.0.1:5502`, which only works after `make demo` port-forwards the mock PLC service.
 - Halt marks an IndustrialPLC Failed. It is an operator status, not a certified emergency stop. Physical PLC validation is pending; proofs use the mock PLC or an in-process Modbus peer.
 - Minimum Kubernetes is 1.28 (`docs/SUPPORT.md`, chart `kubeVersion`). Minimum Rust is the workspace `rust-version`. `make helm-install-proof` needs Docker, kind, kubectl, Helm, and jq.

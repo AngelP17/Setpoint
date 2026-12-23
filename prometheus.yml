@@ -14,7 +14,7 @@ scrape_configs:
 
   - job_name: 'setpoint-operator'
     static_configs:
-      - targets: ['setpoint-operator-metrics:8080']
+      - targets: ['host.docker.internal:8080']
     metrics_path: /metrics
     scrape_interval: 5s
     scrape_timeout: 3s

@@ -41,7 +41,7 @@ The rename is **full**, with no backward-compat shim:
 - Helm chart moved from `charts/fabgitops/` to `charts/setpoint/`.
 - All raw k8s manifests, the Grafana dashboard, the prometheus scrape
   job, and the docker-compose stack renamed.
-- New GitHub repo at `apinzon/setpoint-operator`.
+- GitHub repo renamed to `AngelP17/Setpoint`.
 
 ## Why "Setpoint"
 
@@ -116,6 +116,5 @@ Migration is committed in this single change set:
 - New ADR (`docs/adr/003-rename-to-setpoint.md`, this file).
 - Architecture doc and prior ADRs updated to use Setpoint vocabulary.
 
-The GitHub repo will be renamed to `apinzon/setpoint-operator`; any
-cached `git` remotes pointing at `apinzon/fabgitops` need to be
-updated.
+The GitHub repo is now `AngelP17/Setpoint`. Update any cached `git`
+remotes that still point at the old name.

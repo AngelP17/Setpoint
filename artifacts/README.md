@@ -4,68 +4,23 @@ This directory holds proof artifacts produced by the flagship proof run.
 
 ## Lifecycle
 
-`make flagship-proof` runs `scripts/flagship-proof.sh`, which:
+`make flagship-proof` runs `scripts/prove-all-policies.sh`, which runs `scripts/flagship-proof.sh` once each for Auto, Alert and Halt against the `kind-setpoint-e2e` context. The run writes:
 
-1. Boots the operator, the mock PLC, and the flagship sample IndustrialPLC.
-2. Waits for convergence (status.phase = Connected).
-3. Captures `drift-before.json` (in-sync snapshot).
-4. Launches the drift simulator against the Alert-policy register.
-5. Waits for drift to accumulate, then captures `drift-after.json`.
-6. Scrapes Prometheus, fetches Kubernetes events, and tails operator logs.
-7. Aggregates everything into `proof.json` and `report.md`.
+- `artifacts/latest/proof.json`: the combined verdict, `{"verdict": "PASS", "policies": [{"policy": "Auto", "verdict": "PASS"}, ...]}`
+- `artifacts/latest/<Policy>/`: the files below for that policy
 
-`make proof-cleanup` tears the run down.
+`make proof-cleanup` removes the resources from the cluster.
 
-## Files
+| File | Producer | Contents |
+| ---- | -------- | -------- |
+| `drift-before.json`, `drift-after.json` | `kubectl get industrialplc ... -o json` | Status before the injected write and after the observation window |
+| `plc-readback.json` | `scripts/modbus-proof.py` | Register values read independently of the operator |
+| `mock-plc.log` | `kubectl logs deployment/setpoint-mock-plc` | Every write the simulated PLC received |
+| `prometheus-metrics.txt` | `scripts/capture-metrics.sh` | `/metrics` scrape, filtered to `setpoint_*` |
+| `kubernetes-events.txt` | `kubectl get events` | Events on the resource |
+| `operator-logs.txt` | `kubectl logs ... --tail=200` | Last 200 operator log lines |
+| `port-forward.log` | `kubectl port-forward` | Tunnel used for the injected write |
+| `proof.json` | `scripts/aggregate-proof.sh` | Machine-readable verdict for the policy |
+| `report.md` | `scripts/generate-report.sh` | Human-readable summary |
 
-| File | Producer | Format |
-| ---- | -------- | ------ |
-| `drift-before.json`        | `kubectl get industrialplc ... -o json`     | JSON status snapshot, captured at convergence |
-| `drift-after.json`         | `kubectl get industrialplc ... -o json`     | JSON status snapshot, captured at peak drift |
-| `prometheus-metrics.txt`   | `scripts/capture-metrics.sh`                | Plaintext `/metrics` scrape, filtered to `setpoint_*` |
-| `kubernetes-events.txt`    | `kubectl get events`                        | Plaintext `kubectl` output, sorted by timestamp |
-| `operator-logs.txt`        | `kubectl logs ... --tail=200`                | Plaintext last 200 log lines |
-| `drift-simulator.log`      | `target/release/drift-simulator`             | Plaintext drift simulator output |
-| `proof.json`               | `scripts/aggregate-proof.sh`                | Single JSON object, machine-readable, with `verdict` field |
-| `report.md`                | `scripts/generate-report.sh`                 | Human-readable summary |
-
-## Schemas
-
-`proof.json` schema (`setpoint.io/proof/v1`):
-
-```jsonc
-{
-  "schema": "setpoint.io/proof/v1",
-  "plc": "line-1-printer-plc",
-  "captured_at": "2026-01-01T00:00:00Z",
-  "before": {
-    "drift_events": 0,
-    "corrections": 0,
-    "in_sync": true,
-    "registers": 2
-  },
-  "after": {
-    "drift_events": 1,
-    "corrections": 0,
-    "in_sync": false,
-    "registers": 2
-  },
-  "detection": {
-    "registers_in_drift": 1,
-    "auto_corrected": 0,
-    "alert_violations": 0
-  },
-  "verdict": "PASS",
-  "verdict_reasons": []
-}
-```
-
-`verdict` is `PASS` if and only if:
-
-- at least one register is in drift after the injection,
-- no Alert-policy register was auto-corrected (the operator respected the policy),
-- the PLC was in sync before the injection.
-
-## Schemas (template copies in this directory)
-
-The `.template.*` files in this directory are **templates**, not real proof runs. They show the shape of each artifact without claiming proof of anything. A real proof run overwrites them.
+The fields and pass conditions are in [docs/proof.md](../docs/proof.md).

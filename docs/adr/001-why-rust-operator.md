@@ -24,11 +24,13 @@ We will use **Rust** (with kube-rs) to build the Setpoint operator.
 
 ### Positive
 
-1. **No Garbage Collection Pauses**: Rust's ownership model eliminates GC stop-the-world pauses, ensuring consistent reconciliation loop timing critical for industrial control systems.
+These are the reasons at the time of the decision. No Go version was built, so nothing here is a measured comparison.
 
-2. **Memory Safety**: Compile-time guarantees prevent memory leaks and use-after-free bugs that could cause operator crashes in long-running deployments.
+1. **No garbage collector**: No GC pauses. With polling every few seconds this makes little practical difference; it would matter only at much shorter intervals.
 
-3. **Performance**: Native performance with zero-cost abstractions means lower CPU and memory usage compared to Go's runtime overhead.
+2. **Memory Safety**: Safe Rust rules out use-after-free and data races at compile time. It does not prevent memory leaks.
+
+3. **Footprint**: Expected lower memory use than a Go operator. Not measured.
 
 4. **Type Safety**: Rust's type system catches errors at compile time, reducing runtime failures in production.
 
@@ -56,7 +58,7 @@ We will use **Rust** (with kube-rs) to build the Setpoint operator.
 - Runtime panics possible due to nil pointer dereferences
 - Higher memory usage
 
-**Verdict:** Rejected due to GC unpredictability in industrial control scenarios.
+**Verdict:** Rejected in favor of Rust's type system and the `tokio-modbus` crate.
 
 ### Python (kopf)
 

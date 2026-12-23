@@ -32,9 +32,11 @@ spec:
         pollIntervalSecs: 5
 ```
 
-The desired state of every register is git-tracked YAML. The operator
-polls the live device, detects drift, and applies the per-register
-remediation policy. **Auto** silently writes the desired value back;
+The desired state of every register is YAML that you keep in git and
+apply with `kubectl` or your GitOps tool; the operator watches the
+Kubernetes API, not git. It polls the device, detects drift, and applies
+the per-register remediation policy. **Auto** writes the desired value
+back and records `DriftDetected` and `DriftCorrected` events;
 **Alert** emits a `Warning DriftDetected` event and bumps a metric
 but does not write; **Halt** marks the resource `Failed`. Halt is an
 operator status, not a safety-certified industrial emergency stop.
@@ -47,20 +49,23 @@ The whole project is built around a single CI-checkable claim:
 > An operator that auto-corrects an Alert-policy register is broken,
 > even if everything else looks fine.
 
-Reproduce it locally:
+Reproduce it locally (needs Docker, kind, kubectl, Helm, Rust, jq and Python 3):
 
 ```sh
+kind create cluster --name setpoint-e2e
 make flagship-proof
-cat artifacts/latest/proof.json
-cat artifacts/latest/report.md
+cat artifacts/latest/proof.json          # combined verdict
+cat artifacts/latest/Alert/report.md     # one folder per policy
 ```
 
-This boots a kind cluster, deploys the operator + mock PLC, injects
-deterministic drift on the Alert-policy register, and writes a
-binary `verdict: PASS | FAIL` plus a human-readable report. The
-same flow runs in CI on every PR; see
+This deploys the operator and a mock PLC to that cluster three times, once
+each for Auto, Alert and Halt. Each run writes one wrong value to a
+register over Modbus, then checks the status, an independent Modbus
+readback and the mock PLC's write log, and records `PASS` or `FAIL`. It
+also fails if the operator polls faster than the configured interval. The
+same checks run in CI on every PR; see
 [`.github/workflows/e2e-proof.yml`](.github/workflows/e2e-proof.yml).
-Use a disposable kind cluster; the proof refuses other contexts. The Alert scenario uses an independent Modbus readback and mock write-attempt log. See [claim-to-proof matrix](docs/CLAIMS.md).
+The proof refuses any kubectl context other than `kind-setpoint-e2e`, because it deletes the CRD and workloads between runs. See [claim-to-proof matrix](docs/CLAIMS.md).
 
 ## What it looks like
 
@@ -123,8 +128,10 @@ kubectl apply -f config/samples/industrialplc-line1.yaml
 
 The sample targets an in-cluster `setpoint-mock-plc` service on
 port 5502; deploy `k8s/mock-plc.yaml` first if you don't have real
-hardware. Use `k8s/deployment-local.yaml` (imagePullPolicy: Never,
-tag `:latest`) for local kind/minikube work.
+hardware. `k8s/deployment.yaml` points at
+`ghcr.io/angelp17/setpoint-operator:latest`, which has no public release
+yet, so build and push your own image or use `k8s/deployment-local.yaml`
+(imagePullPolicy: Never) with images loaded into kind.
 
 ## Development
 
@@ -137,9 +144,7 @@ working on:
 - Docker for local images and compose services
 - `kubectl` and Helm for cluster packaging and deployment
 - `jq` for proof artifact generation
-- `kind` for local end-to-end cluster runs (optional; the proof
-  script falls back to the current `kubectl` context when `kind` is
-  unavailable)
+- `kind` for the proof and the demo (the proof requires it)
 - Node/npm for the `landing/` Next.js app
 
 `ci-local.sh` checks for `cargo`, `docker`, `helm`, and `kubectl`
@@ -170,9 +175,14 @@ discoverable from `Makefile`, `landing/package.json`, or
    make helm-lint
    make helm-template
    ```
-4. Start the local demo (operator + mock PLC + Axum API gateway on
-   port 8081 + Next.js dev server on port 3000):
+4. Build the local images, load them into a kind cluster, and start the
+   demo (operator + mock PLC + Axum API gateway on port 8081 + Next.js dev
+   server on port 3000). `make demo` does not create the cluster or build
+   images itself:
    ```sh
+   kind create cluster --name setpoint-demo
+   make build-images-local
+   kind load docker-image setpoint-operator:latest setpoint-mock-plc:latest --name setpoint-demo
    make demo
    ```
 5. Open `http://localhost:3000/` for the marketing page and
@@ -180,13 +190,13 @@ discoverable from `Makefile`, `landing/package.json`, or
    reports whether it is reading the Axum API or the bundled replica.
 6. From a second terminal, exercise each per-policy drift injector:
    ```sh
-   make demo-drift-conveyor   # Auto strategy: operator silently corrects
+   make demo-drift-conveyor   # Auto strategy: operator writes the value back
    make demo-drift-printhead  # Alert strategy: detected, never written
    make demo-drift-halt       # Halt strategy: IndustrialPLC marked Failed
    ```
 7. Tear down: `make demo-cleanup`.
-8. Reproduce the CI proof locally: `make flagship-proof`. The verdict
-   and artifacts land under `artifacts/latest/`.
+8. Reproduce the CI proof locally: `make flagship-proof`. It needs the
+   `setpoint-e2e` cluster from the top of this page.
 
 ### Common commands
 
@@ -204,7 +214,7 @@ make helm-lint        # helm lint charts/setpoint
 make helm-template    # render chart locally
 make k8s-apply        # apply raw manifests for local cluster work
 make k8s-delete       # remove raw manifests
-make obs-up           # start Prometheus + Grafana
+make obs-up           # start Prometheus (9090) + Grafana (3001)
 make obs-down         # stop Prometheus + Grafana
 make demo             # start local demo environment
 make demo-cleanup     # stop demo resources and local processes
@@ -245,11 +255,11 @@ The `/console` route is a typed Next.js client that talks to the
 `crates/api` Axum gateway on `http://localhost:8081`. When the
 gateway is offline, the console surfaces a "Demo data fallback"
 banner and reads from a typed bundled replica so the layout is
-still exercisable. Audit (`/api/audit`) and SSE
-(`/api/stream/events`) responses are clearly labeled in the payload
-(`isMock: true`, `source: "mock"`) — they are demo data meant to
-render the verification surface end to end while the operator
-service is not colocated.
+still exercisable. The SSE stream
+(`/api/stream/events`) is always demo data. `/api/audit` returns the
+operator's signed chain when the operator is reachable on
+`localhost:8080`, and an empty chain otherwise. Payloads say which:
+`isMock` and `source`.
 
 ## How it works
 
@@ -282,7 +292,7 @@ loop, lives in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 ```
 crates/
   operator/         the Kubernetes operator (reconciler + metrics)
-  setpointctl/      CLI (get-status, watch, sync)
+  setpointctl/      CLI (get-status, describe, plan, watch, sync, list)
   mock-plc/         Modbus TCP server with optional chaos mode
   drift-simulator/  overwrites a register on demand for the proof run
   api/              Axum gateway used by the console (typed health, audit, events, simulate-policy)
@@ -290,8 +300,8 @@ k8s/                raw manifests (CRD, RBAC, deployment, sample, mock)
 charts/setpoint/    Helm chart
 config/samples/     reference IndustrialPLC resources
 docs/               architecture, ADRs, executive summary, proof
-artifacts/          proof run output (templates ship here; real run overwrites)
-scripts/            flagship-proof.sh, capture-metrics.sh, generate-report.sh, aggregate-proof.sh
+artifacts/          proof run output (not committed)
+scripts/            proof, Helm install and leader failover scripts
 landing/
   app/              marketing page and /console route
   components/       marketing page sections (nav, hero, proof bento, etc.)
@@ -308,7 +318,6 @@ alone:
 Files with generated or machine-output characteristics that agents
 should not edit unless the task requires it:
 
-- `Cargo.lock`
 - `landing/package-lock.json`
 - `landing/next-env.d.ts`
 
@@ -352,22 +361,14 @@ cd landing && npm exec -- tsc --noEmit
 Run `make flagship-proof` when the task affects the proof flow, manifests,
 or behavior claims tied to the end-to-end demo.
 
-## Notes And Known Inconsistencies
+## Limitations
 
-- The working directory is `fabgitops`, but the current product name and
-  docs are `Setpoint`.
-- Some historical metadata still references older repo names. For example,
-  `crates/api/Cargo.toml` points to
-  `https://github.com/AngelP17/fabgitops` while the rest of the workspace
-  mostly references `https://github.com/AngelP17/Setpoint`.
-- `landing/.next/` and `landing/node_modules/` are currently present in the
-  working tree and should be treated as generated artifacts, not source.
-- The console demo depends on the Axum gateway on `localhost:8081`. When
-  that gateway is offline, the console falls back to a typed bundled
-  replica and labels the data accordingly. The audit ledger and SSE
-  stream are bundled mock payloads in either case; the response payload
-  includes `isMock: true` and `source: "mock"` so the console can
-  honestly tell the difference.
+- Tested only against a simulated Modbus device. No physical PLC has been connected.
+- No load test: there is no figure for how many PLCs one operator can handle.
+- The audit ledger file is on an `emptyDir` in the shipped manifests and is never pruned. Only deletion records are copied to a ConfigMap.
+- `Cargo.lock` is not committed, so builds resolve current dependency versions.
+- On Linux, the Prometheus container started by `make obs-up` cannot reach a port-forward on loopback. See [Architecture](docs/ARCHITECTURE.md#metrics).
+
 - Drift demo commands (`make demo-drift-conveyor`, `make demo-drift-printhead`,
   `make demo-drift-halt`) only work after `make demo` has port-forwarded the
   in-cluster mock PLC to `127.0.0.1:5502`.
@@ -376,6 +377,6 @@ or behavior claims tied to the end-to-end demo.
 
 MIT. See [LICENSE](LICENSE).
 
-The CI matrix runs separate disposable kind clusters for Auto, Alert and Halt. Run locally after `kind create cluster --name setpoint-e2e`: `make flagship-proof` (Alert); override `PROOF_POLICY=Auto DRIFT_REGISTER=4001 DRIFT_VALUE=3500` or `PROOF_POLICY=Halt DRIFT_REGISTER=4003 DRIFT_VALUE=1`. Halt is an operator status, not a safety-certified emergency stop. Physical PLC validation is pending. Supported versions are in [docs/SUPPORT.md](docs/SUPPORT.md).
+Supported Kubernetes and Rust versions are in [docs/SUPPORT.md](docs/SUPPORT.md). To prove one policy only, run `PROOF_POLICY=Halt DRIFT_REGISTER=4003 DRIFT_VALUE=1 ./scripts/flagship-proof.sh`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, policy proof commands and pull request expectations.

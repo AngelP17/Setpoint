@@ -75,7 +75,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "drift_events_total",
+          "expr": "setpoint_drift_events_total",
           "refId": "A"
         }
       ],
@@ -134,7 +134,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "corrections_total",
+          "expr": "setpoint_corrections_total",
           "refId": "A"
         }
       ],
@@ -213,7 +213,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "plc_connection_status",
+          "expr": "setpoint_plc_connection_status",
           "refId": "A"
         }
       ],
@@ -272,7 +272,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "managed_plcs",
+          "expr": "setpoint_managed_plcs",
           "refId": "A"
         }
       ],
@@ -360,8 +360,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(drift_events_total[1m])",
-          "legendFormat": "Drift Rate",
+          "expr": "rate(setpoint_drift_events_total[1m])",
+          "legendFormat": "drift {{plc}} {{register}} ({{strategy}})",
           "refId": "A"
         },
         {
@@ -369,8 +369,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(corrections_total[1m])",
-          "legendFormat": "Correction Rate",
+          "expr": "rate(setpoint_corrections_total[1m])",
+          "legendFormat": "corrected {{plc}} {{register}}",
           "refId": "B"
         }
       ],
@@ -480,8 +480,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "register_value",
-          "legendFormat": "Register Value",
+          "expr": "setpoint_register_value",
+          "legendFormat": "{{plc}} {{register}}",
           "refId": "A"
         }
       ],
@@ -569,8 +569,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "reconciliation_duration_seconds",
-          "legendFormat": "Reconciliation Duration",
+          "expr": "setpoint_reconciliation_duration_seconds",
+          "legendFormat": "{{plc}}",
           "refId": "A"
         }
       ],
