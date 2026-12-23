@@ -73,7 +73,7 @@ function RegisterValueGraph() {
         <div>
           <div className="flex items-center justify-between">
             <div>
-              <div className="font-mono text-[10px] text-ink-400">live register trace</div>
+              <div className="font-mono text-[10px] text-ink-400">illustrative trace</div>
               <div className="mt-1 font-mono text-sm text-ink-200">conveyor-speed | 4001</div>
             </div>
             <div className="flex items-center gap-2 font-mono text-[11px] text-ok-500">
@@ -97,7 +97,7 @@ function RegisterValueGraph() {
 function CLIBlock() {
   return (
     <BentoCard className="md:col-span-5">
-      <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><TerminalWindow className="h-3.5 w-3.5 text-arc-300" weight="bold" /> proof command</div>
+      <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><TerminalWindow className="h-3.5 w-3.5 text-arc-300" weight="bold" /> proof command, abridged</div>
       <pre className="mt-2 overflow-x-auto rounded-lg border border-ink-700/60 bg-ink-900/60 p-3 font-mono text-[12px] leading-[1.55] text-ink-100">
         <code>
 {`$ make flagship-proof
@@ -124,7 +124,7 @@ function CLIBlock() {
 function DriftLog() {
   return (
     <BentoCard className="md:col-span-7">
-      <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><Pulse className="h-3.5 w-3.5 text-arc-300" weight="bold" /> event stream</div>
+      <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><Pulse className="h-3.5 w-3.5 text-arc-300" weight="bold" /> example events</div>
       <ul className="mt-3 space-y-1.5 font-mono text-[11.5px] leading-relaxed">
         <li className="flex gap-3">
           <span className="text-ink-500">02:14:08</span>
@@ -144,7 +144,7 @@ function DriftLog() {
         <li className="flex gap-3">
           <span className="text-ink-500">02:14:18</span>
           <span className="text-ok-500">OK</span>
-          <span className="text-ink-300">aggregate phase = Connected (1 register Alert-held)</span>
+          <span className="text-ink-300">phase = DriftDetected (print-head-position left alone)</span>
         </li>
         <li className="flex gap-3">
           <span className="text-ink-500">02:14:48</span>
@@ -161,7 +161,7 @@ function AuditReport() {
     <BentoCard className="md:col-span-5">
       <div className="flex items-start justify-between gap-6">
         <div>
-          <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><ShieldCheck className="h-3.5 w-3.5 text-arc-300" weight="bold" /> report excerpt</div>
+          <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><ShieldCheck className="h-3.5 w-3.5 text-arc-300" weight="bold" /> example report</div>
           <h3 className="mt-2 text-balance text-xl font-medium leading-tight text-ink-50 md:text-2xl">
             The drift was real. The operator did not write to a register it was told to leave alone.
           </h3>

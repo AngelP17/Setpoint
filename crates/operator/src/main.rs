@@ -8,7 +8,7 @@ mod plc_client;
 mod policy;
 mod reconcile_safety;
 
-use crate::controller::{error_policy, reconcile, Context};
+use crate::controller::{error_policy, reconcile, reconcile_trigger, Context};
 use crate::crd::IndustrialPLC;
 use crate::metrics::OperatorMetrics;
 use axum::{
@@ -16,7 +16,7 @@ use axum::{
     Json, Router,
 };
 use futures::StreamExt;
-use kube::runtime::events::Reporter;
+use kube::runtime::{events::Reporter, reflector, watcher, Controller, WatchStreamExt};
 use kube::{Api, Client};
 use prometheus::TextEncoder;
 use std::net::SocketAddr;
@@ -90,7 +90,16 @@ async fn main() -> anyhow::Result<()> {
         info!("CRD may not exist yet: {}", e);
     }
 
-    kube::runtime::Controller::new(plcs, Default::default())
+    // Every reconcile patches the status, and that patch is itself a watch event.
+    // Filter those out, so each PLC is polled at pollIntervalSecs.
+    let (reader, writer) = reflector::store();
+    let triggers = watcher(plcs, watcher::Config::default())
+        .default_backoff()
+        .reflect(writer)
+        .applied_objects()
+        .predicate_filter(reconcile_trigger);
+
+    Controller::for_stream(triggers, reader)
         .run(reconcile, error_policy, ctx)
         .for_each(|res| async move {
             match res {

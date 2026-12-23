@@ -45,7 +45,7 @@ data:
           "id": 1,
           "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto" },
           "pluginVersion": "10.2.0",
-          "targets": [{ "expr": "drift_events_total", "refId": "A" }],
+          "targets": [{ "expr": "setpoint_drift_events_total", "refId": "A" }],
           "title": "Total Drift Events",
           "type": "stat"
         },
@@ -64,7 +64,7 @@ data:
           "id": 2,
           "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto" },
           "pluginVersion": "10.2.0",
-          "targets": [{ "expr": "corrections_total", "refId": "A" }],
+          "targets": [{ "expr": "setpoint_corrections_total", "refId": "A" }],
           "title": "Total Corrections",
           "type": "stat"
         },
@@ -85,7 +85,7 @@ data:
           "id": 3,
           "options": { "colorMode": "background", "graphMode": "none", "justifyMode": "center", "orientation": "auto" },
           "pluginVersion": "10.2.0",
-          "targets": [{ "expr": "plc_connection_status", "refId": "A" }],
+          "targets": [{ "expr": "setpoint_plc_connection_status", "refId": "A" }],
           "title": "PLC Connection",
           "type": "stat"
         }

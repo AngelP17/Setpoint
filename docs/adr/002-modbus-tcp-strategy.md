@@ -21,7 +21,7 @@ We will implement an **Active Reconciliation Loop with Polling** strategy.
 
 1. **Polling-Based Monitoring**: The operator polls PLC registers at configurable intervals (default: 5 seconds)
 
-2. **Circuit Breaker Pattern**: After 3 consecutive failures, the operator backs off with exponential delay (max 60s)
+2. **Fixed retry**: An unreachable device sets the phase to `Failed` and is retried every 10 seconds. A circuit breaker with exponential backoff was considered when this was written and has not been built
 
 3. **Per-register remediation**: When drift is detected, the operator applies the per-register policy (`Auto`, `Alert`, or `Halt`) rather than a single per-device boolean.
 
@@ -97,22 +97,6 @@ spec:
         pollIntervalSecs: 5
 ```
 
-### Circuit Breaker Logic
-
-```rust
-match plc_client.read_register(register).await {
-    Ok(value) => {
-        failures = 0;
-        // Process value
-    }
-    Err(e) => {
-        failures += 1;
-        let backoff = min(2_u64.pow(failures), 60);
-        // Requeue with backoff
-    }
-}
-```
-
 ### Metrics Exposed
 
 - `setpoint_drift_events_total{plc,register,strategy}`: Counter of drift detections
@@ -126,4 +110,3 @@ match plc_client.read_register(register).await {
 
 - [Modbus TCP Specification](https://modbus.org/docs/Modbus_Messaging_Implementation_Guide_V1_0b.pdf)
 - [Kubernetes Controller Pattern](https://kubernetes.io/docs/concepts/architecture/controller/)
-- [Circuit Breaker Pattern](https://martinfowler.com/bliki/CircuitBreaker.html)

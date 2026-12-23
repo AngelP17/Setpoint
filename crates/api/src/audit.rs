@@ -1,6 +1,6 @@
 use axum::Json;
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 #[derive(Debug, Serialize)]
@@ -61,6 +61,14 @@ pub struct AuditResponse {
     pub note: String,
 }
 
+/// Shape of the operator's `/audit` response.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveAudit {
+    verifying_key: String,
+    blocks: Vec<operator::crypto::AuditBlock>,
+}
+
 const NOTE: &str =
     "Demo audit chain: the operator exposes the cryptographic ledger under /audit; this gateway \
      serves a bundled mock when the operator service is unreachable so the console can render \
@@ -102,8 +110,10 @@ pub async fn audit_response() -> Json<AuditResponse> {
     {
         if res.status().is_success() {
             if let Ok(json) = res.json::<serde_json::Value>().await {
-                if let Ok(blocks) =
-                    serde_json::from_value::<Vec<operator::crypto::AuditBlock>>(json.clone())
+                if let Ok(LiveAudit {
+                    verifying_key,
+                    blocks,
+                }) = serde_json::from_value(json)
                 {
                     let blocks: Vec<AuditBlockView> = blocks
                         .into_iter()
@@ -115,7 +125,7 @@ pub async fn audit_response() -> Json<AuditResponse> {
                         })
                         .collect();
                     return Json(AuditResponse {
-                        verifying_key: String::new(),
+                        verifying_key,
                         blocks,
                         is_mock: false,
                         source: "operator",
@@ -162,5 +172,31 @@ pub fn demo_event(state: u32) -> StreamEvent {
         plc: "line-1-printer-plc".to_string(),
         message: message.to_string(),
         demo: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_shape_the_operator_serves() {
+        let live: LiveAudit = serde_json::from_value(serde_json::json!({
+            "verifyingKey": "ab",
+            "blocks": [{
+                "timestamp": "2026-12-23T00:00:00Z",
+                "namespace": "default",
+                "uid": "u",
+                "plcName": "line-1",
+                "registers": [],
+                "actionTaken": "Reconciled",
+                "prevHash": "0",
+                "hash": "1",
+                "signature": "2"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(live.verifying_key, "ab");
+        assert_eq!(live.blocks[0].plc_name, "line-1");
     }
 }

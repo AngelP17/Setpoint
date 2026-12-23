@@ -90,7 +90,7 @@ start_observability() {
     docker compose up -d
 
     print_success "Prometheus available at: http://localhost:9090"
-    print_success "Grafana available at: http://localhost:3000 (admin/setpoint)"
+    print_success "Grafana available at: http://localhost:3001 (admin/setpoint)"
 }
 
 start_mock_plc() {

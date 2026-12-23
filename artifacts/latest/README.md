@@ -1,25 +1,3 @@
-# Proof artifacts
+# Proof output
 
-The committed files in this directory are **templates** with the `template.` filename prefix. A real proof run overwrites them with the same paths, removing the `template.` prefix and writing actual proof data.
-
-Run a real proof with:
-
-```sh
-make flagship-proof
-```
-
-Inspect:
-
-```sh
-cat artifacts/latest/proof.json      # machine-readable verdict
-cat artifacts/latest/report.md       # human-readable summary
-cat artifacts/latest/prometheus-metrics.txt
-cat artifacts/latest/kubernetes-events.txt
-cat artifacts/latest/operator-logs.txt
-```
-
-Tear it down:
-
-```sh
-make proof-cleanup
-```
+`make flagship-proof` writes here. Nothing from a run is committed; CI uploads its own copy as a workflow artifact. See [artifacts/README.md](../README.md) for the files.

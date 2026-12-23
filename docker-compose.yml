@@ -15,6 +15,8 @@ services:
       - '--web.console.libraries=/etc/prometheus/console_libraries'
       - '--web.console.templates=/etc/prometheus/consoles'
       - '--web.enable-lifecycle'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - setpoint-network
 
@@ -22,11 +24,11 @@ services:
     image: grafana/grafana:10.2.0
     container_name: setpoint-grafana
     ports:
-      - "3000:3000"
+      - "3001:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=setpoint
       - GF_USERS_ALLOW_SIGN_UP=false
-      - GF_SERVER_ROOT_URL=http://localhost:3000
+      - GF_SERVER_ROOT_URL=http://localhost:3001
     volumes:
       - grafana-data:/var/lib/grafana
       - ./docs/grafana-dashboards:/etc/grafana/provisioning/dashboards:ro
@@ -49,36 +51,13 @@ services:
     command:
       - --bind=0.0.0.0
       - --port=5502
-      - --value=2500
-      - --register=4001
-      - --value2=1200
-      - --register2=4002
+      - --registers=4001:2500,4002:1200,4003:0
       - --chaos
       - --chaos-interval=30
     networks:
       - setpoint-network
     profiles:
       - with-mock-plc
-
-  # Optional: Drift simulator for the flagship proof run
-  drift-simulator:
-    build:
-      context: .
-      dockerfile: Dockerfile.mock-plc
-    container_name: setpoint-drift-simulator
-    environment:
-      - RUST_LOG=info
-    command:
-      - --target=setpoint-mock-plc:5502
-      - --register=4002
-      - --value=9999
-      - --interval=10
-    networks:
-      - setpoint-network
-    profiles:
-      - with-mock-plc
-    depends_on:
-      - mock-plc
 
 volumes:
   prometheus-data:

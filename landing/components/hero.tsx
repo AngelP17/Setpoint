@@ -4,7 +4,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { ArrowRight, ShieldCheck } from "@phosphor-icons/react/dist/ssr";
 
 function HeroTrace() {
-  // Stylized register trace mirroring the proof.bento sparkline shape.
+  // Drawn shape, not recorded data.
   const desired = 2500;
   const points: number[] = [];
   for (let i = 0; i < 28; i++) {
@@ -29,7 +29,7 @@ function HeroTrace() {
       viewBox={`0 0 ${w} ${h + 30}`}
       className="h-full w-full"
       role="img"
-      aria-label="Register trace from a flagship proof run"
+      aria-label="Illustration of a register drifting and being corrected"
     >
       <defs>
         <linearGradient id="heroDriftFill" x1="0" y1="0" x2="0" y2="1">

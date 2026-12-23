@@ -5,14 +5,10 @@
 ## The problem
 
 Industrial PLCs sit at the bottom of the automation stack, but the cloud-native
-control plane (Kubernetes) sits at the top. When a controller on the plant
-floor overwrites a register, there's no record, no alert, and no audit trail
-— until something fails hours later and a line engineer has to reconstruct
-what happened from a `kubectl describe` of a system that didn't know.
-
-The result: drift is invisible until it's catastrophic, remediation is
-ad-hoc, and the gap between "git says X" and "the PLC says Y" is the gap
-where scrap gets made.
+control plane (Kubernetes) sits at the top. When something on the
+plant floor overwrites a register, the systems above it may not notice. The
+value in the PLC and the value someone intended drift apart, and nobody can
+say when it happened.
 
 ## What Setpoint is
 
@@ -21,7 +17,7 @@ first-class Kubernetes resources. The desired state of every register lives
 in a git-tracked `IndustrialPLC` YAML; the operator polls the live device,
 detects drift, and applies a per-register remediation policy:
 
-- **Auto** — write the desired value back. For drift you want silently fixed.
+- **Auto** — write the desired value back. For drift you want fixed and logged.
 - **Alert** — emit a Warning event and bump a metric, but do not write.
   For drift that needs a human at the panel.
 - **Halt** — mark the resource `Failed` and do not write the register. For
@@ -34,12 +30,13 @@ visible in the YAML that ships it.
 
 ## What Setpoint proves
 
-`make flagship-proof` runs a deterministic end-to-end demonstration:
+`make flagship-proof` runs an end-to-end check, once per policy, on a
+disposable kind cluster with a simulated PLC:
 
 1. Boot the operator, the mock PLC, and the flagship sample.
 2. Wait for convergence — every register in sync.
-3. Inject deterministic drift on the Alert-policy register.
-4. Capture status, events, metrics, and logs.
+3. Write one wrong value to the register under test.
+4. Read the register back independently and capture status, events, metrics, and logs.
 5. Aggregate into a single `proof.json` with a PASS/FAIL verdict.
 
 The verdict is binary: did the operator detect the drift, and did it
@@ -53,7 +50,7 @@ Setpoint is a single Cargo workspace with five crates:
 | Crate              | What it does                                     |
 | ------------------ | ------------------------------------------------ |
 | `operator`         | The Kubernetes operator. Reconciler + metrics.   |
-| `setpointctl`      | CLI. `get-status`, `watch`, `sync --force`.      |
+| `setpointctl`      | CLI. `get-status`, `describe`, `plan`, `watch`, `sync`, `list`.      |
 | `mock-plc`         | Modbus TCP server with optional chaos mode.      |
 | `drift-simulator`  | Connects to a Modbus device and overwrites a register. |
 | `api`              | Axum gateway used by the web console.             |
@@ -64,8 +61,6 @@ Grafana dashboard, a Next.js landing + console, and a sample
 
 ## What's not here
 
-Setpoint is a reference implementation and a flagship project, not a
-vendor product. It is intentionally scoped to Modbus TCP because that
-is the protocol a working demonstrator could be written against in a
-sitting; production deployments against Siemens S7, EtherNet/IP, or
-OPC UA are real engineering projects, not weekend work.
+Setpoint is a working prototype, not a product. It speaks Modbus TCP only.
+It has never been connected to a physical PLC, and it has not been load
+tested. Siemens S7, EtherNet/IP and OPC UA are out of scope.
