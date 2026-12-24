@@ -377,32 +377,34 @@ async fn reconcile_register(
             metrics.record_drift(plc_name, reg_name, strategy_label);
             status.mark_drift(reg_name, register_spec.desired_value, current);
 
-            recorder
-                .publish(Event {
+            announce(
+                recorder,
+                Event {
                     type_: EventType::Warning,
                     reason: "DriftDetected".to_string(),
                     note: Some(reason),
                     action: "Reconcile".to_string(),
                     secondary: None,
-                })
-                .await
-                .ok();
+                },
+            )
+            .await;
         }
         crate::policy::PolicyDecision::Halt { reason } => {
             metrics.record_drift(plc_name, reg_name, strategy_label);
             status.mark_drift(reg_name, register_spec.desired_value, current);
             status.set_error(reason.clone());
 
-            recorder
-                .publish(Event {
+            announce(
+                recorder,
+                Event {
                     type_: EventType::Warning,
                     reason: "HaltTriggered".to_string(),
                     note: Some(reason),
                     action: "Reconcile".to_string(),
                     secondary: None,
-                })
-                .await
-                .ok();
+                },
+            )
+            .await;
         }
         crate::policy::PolicyDecision::Skip { reason } => {
             warn!(
@@ -418,16 +420,17 @@ async fn reconcile_register(
             metrics.record_drift(plc_name, reg_name, strategy_label);
             status.mark_drift(reg_name, desired_value, current);
 
-            recorder
-                .publish(Event {
+            announce(
+                recorder,
+                Event {
                     type_: EventType::Warning,
                     reason: "DriftDetected".to_string(),
                     note: Some(reason),
                     action: "Reconcile".to_string(),
                     secondary: None,
-                })
-                .await
-                .ok();
+                },
+            )
+            .await;
 
             let fresh = observed.api.get(plc_name).await.map_err(Error::Kube)?;
             let latest_generation = fresh.metadata.generation.unwrap_or(observed.generation);
@@ -504,6 +507,14 @@ async fn write_and_confirm(
     }
 }
 
+/// Record a Kubernetes event. Losing one must not stop a reconcile, but it must not go unseen.
+async fn announce(recorder: &Recorder, event: Event) {
+    let reason = event.reason.clone();
+    if let Err(error) = recorder.publish(event).await {
+        warn!("Kubernetes event {reason} was not recorded: {error}");
+    }
+}
+
 async fn apply_auto_correction(
     plc_name: &str,
     register_spec: &crate::crd::RegisterSpec,
@@ -520,8 +531,9 @@ async fn apply_auto_correction(
         Ok(()) => {
             metrics.record_correction(plc_name, reg_name, "Auto");
 
-            recorder
-                .publish(Event {
+            announce(
+                recorder,
+                Event {
                     type_: EventType::Normal,
                     reason: "DriftCorrected".to_string(),
                     note: Some(format!(
@@ -530,9 +542,9 @@ async fn apply_auto_correction(
                     )),
                     action: "Reconcile".to_string(),
                     secondary: None,
-                })
-                .await
-                .ok();
+                },
+            )
+            .await;
 
             info!(
                 "PLC '{}' register '{}' corrected to {}",
