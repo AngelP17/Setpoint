@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { PlcView, Strategy } from "../_lib/types";
 import { triggerSync } from "../_lib/api";
 import { formatNumber, phaseLabel, phaseTone, strategyTone } from "../_lib/format";
+import { registerState } from "../_lib/health";
 import { Card, EmptyState, SectionHeader } from "./cards";
 import { StatusBadge, StatusDot } from "./status";
 
@@ -122,7 +123,7 @@ export function PlcInventoryView({
                           </td>
                           <td
                             className={`px-6 py-4 text-center font-bold ${
-                              reg.inSync
+                              registerState(reg) === "in sync"
                                 ? "text-emerald-400"
                                 : "text-amber-400"
                             }`}
@@ -142,14 +143,14 @@ export function PlcInventoryView({
                           <td className="px-6 py-4 text-right">
                             <span
                               className={`inline-flex items-center gap-1.5 ${
-                                reg.inSync ? "text-emerald-400" : "text-amber-400"
+                                registerState(reg) === "in sync" ? "text-emerald-400" : "text-amber-400"
                               }`}
                             >
                               <StatusDot
-                                tone={reg.inSync ? "ok" : "warn"}
-                                pulse={!reg.inSync}
+                                tone={registerState(reg) === "in sync" ? "ok" : "warn"}
+                                pulse={registerState(reg) === "drift"}
                               />
-                              {reg.inSync ? "In sync" : "Drift"}
+                              <span className="first-letter:uppercase">{registerState(reg)}</span>
                             </span>
                           </td>
                         </tr>

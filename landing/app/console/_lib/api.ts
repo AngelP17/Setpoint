@@ -67,14 +67,14 @@ export const fetchPlcs = async (): Promise<FetchResult<unknown[]>> => {
     if (!res.ok) {
       return { data: null, state: "error", error: await parseError(res) };
     }
-    const raw = (await res.json()) as unknown;
-    if (!Array.isArray(raw)) {
+    const items = ((await res.json()) as { items?: unknown } | null)?.items;
+    if (!Array.isArray(items)) {
       return { data: null, state: "error", error: "Malformed /api/plcs payload" };
     }
-    if (raw.length === 0) {
+    if (items.length === 0) {
       return { data: [], state: "empty", error: null };
     }
-    return { data: raw, state: "live", error: null };
+    return { data: items, state: "live", error: null };
   } catch (err) {
     return { data: null, state: "demo", error: null };
   }
@@ -93,8 +93,11 @@ export const triggerSync = async (
       return { data: null, state: "error", error: await parseError(res) };
     }
     const raw = (await res.json()) as { status?: string; message?: string };
+    if (raw.status !== "success") {
+      return { data: null, state: "error", error: "The API did not confirm the sync request" };
+    }
     return {
-      data: { status: raw.status ?? "success", message: raw.message ?? "Sync requested" },
+      data: { status: raw.status, message: raw.message ?? "Sync requested" },
       state: "live",
       error: null,
     };
@@ -128,7 +131,7 @@ export const postSimulation = async (
         verdict: raw.verdict,
         action: raw.action ?? "",
         reason: raw.reason ?? "",
-        risk: raw.risk ?? "Low",
+        risk: raw.risk ?? "Not reported",
       },
       state: "live",
       error: null,

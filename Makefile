@@ -119,7 +119,8 @@ demo: build-debug ## Start the entire unified flagship demo environment (Kind, O
 	@echo "4. Starting Next.js Dashboard Console..."
 	@pkill -f "next dev" 2>/dev/null || true
 	npm --prefix landing run dev >/dev/null 2>&1 &
-	@sleep 2
+	@curl -fsS --retry 60 --retry-delay 2 --retry-connrefused -o /dev/null http://localhost:8081/api/health || { echo "API gateway did not start"; exit 1; }
+	@curl -fsS --retry 60 --retry-delay 2 --retry-connrefused -o /dev/null http://localhost:3000/console || { echo "Console did not start"; exit 1; }
 	@echo "=================================================================="
 	@echo "🎉 Setpoint Demo Environment is now RUNNING!"
 	@echo "=================================================================="

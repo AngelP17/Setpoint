@@ -5,8 +5,6 @@ export const formatNumber = (n: number | undefined): string => {
   return n.toLocaleString();
 };
 
-export const isHaltPhase = (phase: string): boolean => phase === "Failed";
-export const isAlertPhase = (phase: string): boolean => phase === "DriftDetected";
 
 export const strategyTone = (strategy: Strategy): "ok" | "warn" | "fail" => {
   if (strategy === "Halt") return "fail";
@@ -26,7 +24,7 @@ export const phaseLabel = (phase: string): string => {
     case "DriftDetected":
       return "DRIFT";
     case "Failed":
-      return "HALTED";
+      return "FAILED";
     case "Connected":
       return "IN SYNC";
     case "Connecting":

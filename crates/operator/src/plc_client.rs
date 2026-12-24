@@ -97,95 +97,16 @@ impl PLCAdapter for ModbusAdapter {
     }
 }
 
-pub struct OpcUaAdapter {
-    address: String,
-    port: u16,
-}
-
-impl OpcUaAdapter {
-    pub fn new(address: String, port: u16) -> Self {
-        Self { address, port }
-    }
-}
-
-#[async_trait]
-impl PLCAdapter for OpcUaAdapter {
-    async fn read_register(&self, address: u16) -> Result<u16> {
-        tracing::info!("OPC UA Secure Channel read: address={}", address);
-        // Secure channel simulation: return default desired speeds if matched
-        if address == 4001 {
-            Ok(2500)
-        } else {
-            Ok(1200)
-        }
-    }
-
-    async fn write_register(&self, address: u16, value: u16) -> Result<()> {
-        tracing::info!(
-            "OPC UA Secure Channel write: address={}, value={}",
-            address,
-            value
-        );
-        Ok(())
-    }
-
-    async fn health_check(&self) -> Result<bool> {
-        tracing::info!(
-            "OPC UA Secure Channel health check: {}:{}",
-            self.address,
-            self.port
-        );
-        Ok(true)
-    }
-}
-
-pub struct EtherNetIPAdapter {
-    address: String,
-    port: u16,
-}
-
-impl EtherNetIPAdapter {
-    pub fn new(address: String, port: u16) -> Self {
-        Self { address, port }
-    }
-}
-
-#[async_trait]
-impl PLCAdapter for EtherNetIPAdapter {
-    async fn read_register(&self, address: u16) -> Result<u16> {
-        tracing::info!("EtherNet/IP CIP read: address={}", address);
-        Ok(2500)
-    }
-
-    async fn write_register(&self, address: u16, value: u16) -> Result<()> {
-        tracing::info!(
-            "EtherNet/IP CIP write: address={}, value={}",
-            address,
-            value
-        );
-        Ok(())
-    }
-
-    async fn health_check(&self) -> Result<bool> {
-        tracing::info!(
-            "EtherNet/IP CIP health check: {}:{}",
-            self.address,
-            self.port
-        );
-        Ok(true)
-    }
-}
-
-/// Factory helper to build the appropriate adapter
+/// Builds the adapter for a protocol. Only Modbus TCP is implemented, and any other
+/// protocol is an error: an adapter that could not read the device must not look healthy.
 pub fn build_adapter(
     protocol: &crate::crd::PLCProtocol,
     address: String,
     port: u16,
-) -> Box<dyn PLCAdapter> {
+) -> Result<Box<dyn PLCAdapter>> {
     match protocol {
-        crate::crd::PLCProtocol::ModbusTCP => Box::new(ModbusAdapter::new(address, port)),
-        crate::crd::PLCProtocol::OpcUa => Box::new(OpcUaAdapter::new(address, port)),
-        crate::crd::PLCProtocol::EtherNetIP => Box::new(EtherNetIPAdapter::new(address, port)),
+        crate::crd::PLCProtocol::ModbusTCP => Ok(Box::new(ModbusAdapter::new(address, port))),
+        other => anyhow::bail!("Protocol {other:?} is not supported. Use ModbusTCP."),
     }
 }
 
@@ -290,6 +211,15 @@ mod tests {
             Duration::from_millis(400),
             Duration::from_millis(400),
         )
+    }
+
+    #[test]
+    fn a_protocol_without_an_adapter_is_an_error() {
+        use crate::crd::PLCProtocol;
+        assert!(build_adapter(&PLCProtocol::ModbusTCP, "127.0.0.1".into(), 502).is_ok());
+        for protocol in [PLCProtocol::OpcUa, PLCProtocol::EtherNetIP] {
+            assert!(build_adapter(&protocol, "127.0.0.1".into(), 502).is_err());
+        }
     }
 
     #[tokio::test]

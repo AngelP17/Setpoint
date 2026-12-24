@@ -123,11 +123,20 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
     }
 
     // Create PLC client
-    let plc_client = build_adapter(
+    let plc_client = match build_adapter(
         &plc.spec.protocol,
         plc.spec.device_address.clone(),
         plc.spec.port,
-    );
+    ) {
+        Ok(client) => client,
+        Err(err) => {
+            ctx.metrics.set_connection_status(&name, false);
+            mark_all_unread(&mut status);
+            status.set_error(err.to_string());
+            update_status(&api, &name, status).await?;
+            return Ok(Action::requeue(Duration::from_secs(60)));
+        }
+    };
     let recorder = Recorder::new(
         ctx.client.clone(),
         ctx.reporter.clone(),
@@ -142,6 +151,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         }
         Ok(false) | Err(_) => {
             ctx.metrics.set_connection_status(&name, false);
+            mark_all_unread(&mut status);
             status.set_error("PLC unreachable".to_string());
             update_status(&api, &name, status).await?;
             return Ok(Action::requeue(Duration::from_secs(10)));
@@ -193,6 +203,11 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         }
     }
 
+    let unread = status.unread_registers();
+    if !unread.is_empty() {
+        status.set_error(format!("Could not read register(s): {}", unread.join(", ")));
+    }
+
     // Create cryptographic audit block
     let mut audit_registers = Vec::new();
     for r_spec in &plc.spec.registers {
@@ -213,11 +228,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         });
     }
 
-    let action_taken = if status.registers.iter().any(|r| !r.in_sync) {
-        "DriftDetected".to_string()
-    } else {
-        "Reconciled".to_string()
-    };
+    let action_taken = audit_action(&status).to_string();
 
     let audit_block = crate::crypto::generate_audit_block(
         &crate::crypto::ResourceIdentity {
@@ -254,6 +265,29 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
     Ok(Action::requeue(Duration::from_secs(min_poll)))
 }
 
+/// What the signed audit block says happened. "Reconciled" needs a matching read of
+/// every register.
+fn audit_action(status: &IndustrialPLCStatus) -> &'static str {
+    if status.registers.iter().any(|r| r.drifted()) {
+        "DriftDetected"
+    } else if !status.unread_registers().is_empty() {
+        "ReadFailed"
+    } else {
+        "Reconciled"
+    }
+}
+
+fn mark_all_unread(status: &mut IndustrialPLCStatus) {
+    for name in status
+        .registers
+        .iter()
+        .map(|r| r.name.clone())
+        .collect::<Vec<_>>()
+    {
+        status.mark_unread(&name);
+    }
+}
+
 /// Reconcile a single register against the PLC.
 enum RegisterStep {
     Done,
@@ -279,7 +313,7 @@ async fn reconcile_register(
     let strategy = &register_spec.remediation.strategy;
     let strategy_label = strategy_label(strategy);
 
-    let current = plc_client.read_register(register_spec.address).await?;
+    let current = read_or_mark_unread(plc_client, register_spec, status).await?;
     metrics.set_register_value(plc_name, reg_name, current);
 
     // 1. Gather all historical/rolling values for context
@@ -431,6 +465,45 @@ async fn reconcile_register(
     Ok(RegisterStep::Done)
 }
 
+async fn read_or_mark_unread(
+    plc_client: &dyn PLCAdapter,
+    register_spec: &crate::crd::RegisterSpec,
+    status: &mut IndustrialPLCStatus,
+) -> anyhow::Result<u16> {
+    let read = plc_client.read_register(register_spec.address).await;
+    if read.is_err() {
+        status.mark_unread(&register_spec.name);
+    }
+    read
+}
+
+/// Writes the desired value and reads it back. The write acknowledgement alone does
+/// not show that the register took the value.
+async fn write_and_confirm(
+    plc_client: &dyn PLCAdapter,
+    register_spec: &crate::crd::RegisterSpec,
+    status: &mut IndustrialPLCStatus,
+) -> anyhow::Result<()> {
+    let desired = register_spec.desired_value;
+    plc_client
+        .write_register(register_spec.address, desired)
+        .await?;
+    match plc_client.read_register(register_spec.address).await {
+        Ok(actual) if actual == desired => {
+            status.mark_corrected(&register_spec.name, desired);
+            Ok(())
+        }
+        Ok(actual) => {
+            status.mark_unconfirmed(&register_spec.name, desired, Some(actual));
+            anyhow::bail!("wrote {desired}, but the register reads {actual}")
+        }
+        Err(err) => {
+            status.mark_unconfirmed(&register_spec.name, desired, None);
+            Err(err.context(format!("wrote {desired}, but could not read it back")))
+        }
+    }
+}
+
 async fn apply_auto_correction(
     plc_name: &str,
     register_spec: &crate::crd::RegisterSpec,
@@ -443,13 +516,9 @@ async fn apply_auto_correction(
 
     status.mark_correcting(reg_name);
 
-    match plc_client
-        .write_register(register_spec.address, register_spec.desired_value)
-        .await
-    {
+    match write_and_confirm(plc_client, register_spec, status).await {
         Ok(()) => {
             metrics.record_correction(plc_name, reg_name, "Auto");
-            status.mark_corrected(reg_name, register_spec.desired_value);
 
             recorder
                 .publish(Event {
@@ -471,8 +540,11 @@ async fn apply_auto_correction(
             );
         }
         Err(e) => {
-            status.set_error(format!("Failed to correct register '{}': {}", reg_name, e));
-            error!("Failed to correct register '{}': {}", reg_name, e);
+            status.set_error(format!(
+                "Failed to correct register '{}': {:#}",
+                reg_name, e
+            ));
+            error!("Failed to correct register '{}': {:#}", reg_name, e);
         }
     }
 
@@ -558,6 +630,60 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    /// A PLC that answers reads with a fixed result and acknowledges every write.
+    struct FixedPlc(Option<u16>);
+
+    #[async_trait::async_trait]
+    impl PLCAdapter for FixedPlc {
+        async fn read_register(&self, _: u16) -> anyhow::Result<u16> {
+            self.0
+                .ok_or_else(|| anyhow::anyhow!("illegal data address"))
+        }
+        async fn write_register(&self, _: u16, _: u16) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn health_check(&self) -> anyhow::Result<bool> {
+            Ok(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_is_never_recorded_as_reconciled() {
+        let plc = plc();
+        let register = &plc.spec.registers[0];
+        let mut status = IndustrialPLCStatus::new(&plc.spec);
+        assert_eq!(audit_action(&status), "ReadFailed");
+
+        status.mark_synced("speed", 2500);
+        assert_eq!(audit_action(&status), "Reconciled");
+
+        let read = read_or_mark_unread(&FixedPlc(None), register, &mut status).await;
+        assert!(read.is_err());
+        assert_eq!(audit_action(&status), "ReadFailed");
+        assert!(!status.register("speed").unwrap().in_sync);
+    }
+
+    #[tokio::test]
+    async fn a_write_is_a_correction_only_when_the_readback_matches() {
+        let plc = plc();
+        let register = &plc.spec.registers[0];
+        for (readback, fixes, action) in [
+            (Some(2500), 1, "Reconciled"),
+            (Some(900), 0, "DriftDetected"),
+            (None, 0, "ReadFailed"),
+        ] {
+            let mut status = IndustrialPLCStatus::new(&plc.spec);
+            status.mark_drift("speed", 2500, 900);
+            let result = write_and_confirm(&FixedPlc(readback), register, &mut status).await;
+            assert_eq!(result.is_ok(), fixes == 1, "{readback:?}");
+            let speed = status.register("speed").unwrap();
+            assert_eq!(speed.corrections_applied, fixes);
+            assert_eq!(speed.in_sync, fixes == 1);
+            assert_eq!(speed.recent_corrections.len(), 1);
+            assert_eq!(audit_action(&status), action);
+        }
     }
 
     #[test]

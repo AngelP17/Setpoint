@@ -83,7 +83,8 @@ After `make flagship-proof`, `artifacts/latest/proof.json` holds the combined ve
 
 `drift_events` depends on timing. Every run needs the target register in sync
 at the start, at least one new drift event on it, no correction on any Alert
-register, and at most 30 new drift events. That last limit fails an operator
+register, a drift metric above zero for the policy, a `DriftDetected` event
+(`HaltTriggered` for Halt), and at most 30 new drift events. That last limit fails an operator
 that polls faster than `pollIntervalSecs`. Then, per policy:
 
 | Policy | Also required for `PASS` |
@@ -113,5 +114,5 @@ To add a new register or a new policy, edit
 and inspect the new `drift-after.json`. The verdict is the test.
 
 To add a new Modbus device class, edit `crates/operator/src/plc_client.rs`.
-The current implementation is single-protocol (Modbus TCP); a multi-protocol
-trait abstraction is out of scope for this demonstrator.
+The current implementation is single-protocol (Modbus TCP), and the CRD accepts
+no other protocol.

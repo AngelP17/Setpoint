@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Scrape the operator's Prometheus /metrics endpoint and print only the
-# setpoint_* metrics + the standard process_*/go_* metrics. Used by the
-# flagship proof to record proof artifacts.
+# setpoint_* metrics. Used by the flagship proof to record proof artifacts.
+# Exits non-zero when the endpoint gives no setpoint_* metrics.
 #
 set -euo pipefail
 
@@ -34,4 +34,4 @@ echo "# Captured at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "# Source: setpoint-operator-metrics:8080/metrics"
 echo
 curl -fsS "http://127.0.0.1:${LOCAL_PORT}/metrics" \
-    | grep -E '^(# HELP |# TYPE |setpoint_)' || true
+    | grep -E '^(# HELP |# TYPE |setpoint_)'

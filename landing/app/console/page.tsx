@@ -3,15 +3,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchPlcs } from "./_lib/api";
 import { DEMO_PLCS } from "./_lib/demo-data";
+import { registerState } from "./_lib/health";
 import { toPlcViews } from "./_lib/mappers";
-import type { ApiState, LogEntry } from "./_lib/types";
+import type { ApiState, LogEntry, PlcView } from "./_lib/types";
 import { ApiStateBanner } from "./_components/api-state";
 import { ConsoleHeader, type ConsoleTab } from "./_components/shell";
 import { DashboardView, type DashboardMetrics } from "./_components/dashboard";
 import { PlcInventoryView } from "./_components/plc-inventory";
 import { SimulatorView } from "./_components/simulator";
 import { ProofView } from "./_components/proof";
-import { INITIAL_DEMO_LOGS } from "./_lib/types";
 
 const REFRESH_INTERVAL_MS = 4_000;
 const MAX_LOG_ENTRIES = 80;
@@ -23,7 +23,7 @@ const computeMetrics = (plcs: ReturnType<typeof toPlcViews>): DashboardMetrics =
     0,
   );
   const activeDrift = plcs.reduce(
-    (acc, p) => acc + p.registers.filter((r) => !r.inSync).length,
+    (acc, p) => acc + p.registers.filter((r) => registerState(r) === "drift").length,
     0,
   );
   const autoCorrections = plcs.reduce((acc, p) => acc + p.corrections, 0);
@@ -38,25 +38,21 @@ const computeMetrics = (plcs: ReturnType<typeof toPlcViews>): DashboardMetrics =
 
 export default function ConsolePage() {
   const [activeTab, setActiveTab] = useState<ConsoleTab>("dashboard");
-  const [plcs, setPlcs] = useState(DEMO_PLCS);
+  const [plcs, setPlcs] = useState<PlcView[]>([]);
   const [plcState, setPlcState] = useState<ApiState>("loading");
   const [plcError, setPlcError] = useState<string | null>(null);
-  const [logs, setLogs] = useState<LogEntry[]>(INITIAL_DEMO_LOGS);
-  const [usingDemoData, setUsingDemoData] = useState(true);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
 
   const refresh = useCallback(async () => {
     const res = await fetchPlcs();
     if (res.state === "live" && res.data) {
-      const mapped = toPlcViews(res.data);
-      if (mapped.length > 0) {
-        setPlcs(mapped);
-        setUsingDemoData(false);
-      }
+      setPlcs(toPlcViews(res.data));
       setPlcState("live");
       setPlcError(null);
       return;
     }
     if (res.state === "error") {
+      setPlcs([]);
       setPlcState("error");
       setPlcError(res.error);
       return;
@@ -65,12 +61,11 @@ export default function ConsolePage() {
       setPlcs([]);
       setPlcState("empty");
       setPlcError(null);
-      setUsingDemoData(false);
       return;
     }
+    setPlcs(DEMO_PLCS);
     setPlcState("demo");
     setPlcError(null);
-    setUsingDemoData(true);
   }, []);
 
   useEffect(() => {
@@ -118,14 +113,14 @@ export default function ConsolePage() {
         {activeTab === "dashboard" && (
           <>
             <ApiStateBanner state={plcState} error={plcError} />
-            <DashboardView plcs={plcs} metrics={metrics} logs={logs} />
+            <DashboardView plcs={plcs} apiState={plcState} metrics={metrics} logs={logs} />
           </>
         )}
         {activeTab === "plcs" && (
           <>
             <ApiStateBanner state={plcState} error={plcError} />
             <PlcInventoryView
-              plcs={usingDemoData && plcState === "demo" ? DEMO_PLCS : plcs}
+              plcs={plcs}
               onLogSync={handleSyncLog}
               onSyncError={handleSyncError}
             />

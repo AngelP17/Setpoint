@@ -163,11 +163,11 @@ main() {
     docker build -t setpoint-mock-plc:latest -f Dockerfile.mock-plc . >/dev/null
     ok "Images built"
 
-    step "Loading images into cluster (best-effort)"
+    step "Loading images into cluster"
     if kubectl get nodes -o jsonpath='{.items[0].spec.providerID}' 2>/dev/null | grep -q "kind"; then
         CLUSTER_NAME="$(kubectl config current-context | sed 's/^kind-//')"
-        kind load docker-image setpoint-operator:latest --name "$CLUSTER_NAME" 2>/dev/null || true
-        kind load docker-image setpoint-mock-plc:latest --name "$CLUSTER_NAME" 2>/dev/null || true
+        kind load docker-image setpoint-operator:latest --name "$CLUSTER_NAME"
+        kind load docker-image setpoint-mock-plc:latest --name "$CLUSTER_NAME"
         ok "Loaded into kind cluster '$CLUSTER_NAME'"
     else
         warn "Not a kind cluster; assuming images are reachable via setpoint-operator:latest / setpoint-mock-plc:latest"
@@ -231,7 +231,7 @@ main() {
     ok "Saved $(relpath "$ARTIFACTS_DIR/drift-after.json")"
 
     step "Capturing prometheus-metrics.txt"
-    ./scripts/capture-metrics.sh > "$ARTIFACTS_DIR/prometheus-metrics.txt" 2>&1
+    ./scripts/capture-metrics.sh > "$ARTIFACTS_DIR/prometheus-metrics.txt"
     ok "Saved $(relpath "$ARTIFACTS_DIR/prometheus-metrics.txt")"
 
     step "Capturing kubernetes-events.txt"
@@ -239,7 +239,7 @@ main() {
         --field-selector involvedObject.name="$PROOF_PLC",involvedObject.kind=IndustrialPLC \
         --sort-by=.lastTimestamp \
         -o wide \
-        > "$ARTIFACTS_DIR/kubernetes-events.txt" 2>&1 || true
+        > "$ARTIFACTS_DIR/kubernetes-events.txt"
     ok "Saved $(relpath "$ARTIFACTS_DIR/kubernetes-events.txt")"
 
     step "Capturing operator-logs.txt (last 200 lines)"

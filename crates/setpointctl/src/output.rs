@@ -49,7 +49,9 @@ pub fn print_plc_table(plcs: &[IndustrialPLC]) {
                         .current_value
                         .map(|v| v.to_string())
                         .unwrap_or_else(|| "-".to_string());
-                    let status_str = if rs.in_sync {
+                    let status_str = if rs.current_value.is_none() {
+                        "UNREAD".to_string()
+                    } else if rs.in_sync {
                         "SYNCED".to_string()
                     } else {
                         "DRIFT".to_string()
@@ -73,6 +75,7 @@ pub fn print_plc_table(plcs: &[IndustrialPLC]) {
             let status_cell = match status.as_str() {
                 "SYNCED" => Cell::new(status).fg(Color::Green),
                 "DRIFT" => Cell::new(status).fg(Color::Yellow),
+                "UNREAD" => Cell::new(status).fg(Color::Red),
                 _ => Cell::new(status).fg(Color::Grey),
             };
 
@@ -131,7 +134,7 @@ pub fn print_status_summary(status: &operator::crd::IndustrialPLCStatus, style: 
         Cell::new(format!("{:?}", status.phase)).fg(border_color),
     ]);
 
-    let any_drift = status.registers.iter().any(|r| !r.in_sync);
+    let any_drift = status.registers.iter().any(|r| r.drifted());
     let all_synced = !status.registers.is_empty() && status.registers.iter().all(|r| r.in_sync);
 
     table.add_row(vec![
@@ -210,7 +213,7 @@ pub fn print_status_line(plc: &IndustrialPLC) {
     if let Some(ref status) = plc.status {
         let all_synced = !status.registers.is_empty() && status.registers.iter().all(|r| r.in_sync);
         let emoji = if all_synced { "✓" } else { "✗" };
-        let label = if all_synced { "SYNCED" } else { "DRIFT" };
+        let label = if all_synced { "SYNCED" } else { "NOT SYNCED" };
         let color = if all_synced { "green" } else { "red" };
         println!(
             "{} {}: {} (phase: {:?}, registers: {})",

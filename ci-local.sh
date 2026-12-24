@@ -153,7 +153,7 @@ phase_4_security_scan() {
     fi
 
     print_step "Running Trivy security scan..."
-    if trivy fs --exit-code 0 --severity HIGH,CRITICAL . 2>&1 | tail -20; then
+    if trivy fs --exit-code 1 --severity HIGH,CRITICAL . 2>&1 | tail -20; then
         print_success "Security scan completed"
     else
         print_warning "Security scan found issues (review output above)"

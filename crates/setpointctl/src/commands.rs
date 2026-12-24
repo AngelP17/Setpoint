@@ -168,8 +168,8 @@ pub async fn cmd_describe(client: &K8sClient, namespace: &str, name: &str) -> Re
 
     // Status
     if let Some(status) = plc.status {
-        let any_drift = status.registers.iter().any(|r| !r.in_sync);
-        let style = if !any_drift {
+        let all_synced = !status.registers.is_empty() && status.registers.iter().all(|r| r.in_sync);
+        let style = if all_synced {
             StatusStyle::Success
         } else if matches!(status.phase, operator::crd::PLCPhase::DriftDetected) {
             StatusStyle::Warning
@@ -359,7 +359,10 @@ pub async fn cmd_plan(file_path: &str) -> Result<i32> {
         &plc.spec.protocol,
         plc.spec.device_address.clone(),
         plc.spec.port,
-    );
+    )?;
+    if plc.spec.registers.is_empty() {
+        anyhow::bail!("{file_path} lists no registers, so there is nothing to compare");
+    }
 
     println!("{}", "Checking connectivity...".dimmed());
     match plc_client.health_check().await {

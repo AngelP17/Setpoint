@@ -25,14 +25,15 @@ need helm
 need docker
 need jq
 
-if ! kind get clusters | grep -qx "$KIND_CLUSTER"; then
-  kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 5m
+# The verdict says "clean cluster" and "this image", so neither may be left over.
+if kind get clusters | grep -qx "$KIND_CLUSTER"; then
+  echo "kind cluster $KIND_CLUSTER already exists. Delete it first: kind delete cluster --name $KIND_CLUSTER" >&2
+  exit 1
 fi
+kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 5m
 kubectl config use-context "kind-${KIND_CLUSTER}"
 
-if ! docker image inspect setpoint-operator:latest >/dev/null 2>&1; then
-  docker build -t setpoint-operator:latest -f Dockerfile.operator .
-fi
+docker build -t setpoint-operator:latest -f Dockerfile.operator .
 kind load docker-image setpoint-operator:latest --name "$KIND_CLUSTER"
 
 helm upgrade --install setpoint charts/setpoint \

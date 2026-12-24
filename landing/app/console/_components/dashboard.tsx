@@ -1,5 +1,6 @@
-import type { LogEntry, PlcView } from "../_lib/types";
-import { formatNumber, isAlertPhase, isHaltPhase, phaseLabel, phaseTone } from "../_lib/format";
+import type { ApiState, LogEntry, PlcView } from "../_lib/types";
+import { formatNumber, phaseLabel, phaseTone } from "../_lib/format";
+import { overallState } from "../_lib/health";
 import { Card, MetricCard, SectionHeader } from "./cards";
 import { StatusBadge, StatusDot } from "./status";
 
@@ -12,27 +13,16 @@ export interface DashboardMetrics {
 
 export function DashboardView({
   plcs,
+  apiState,
   metrics,
   logs,
 }: {
   plcs: PlcView[];
+  apiState: ApiState;
   metrics: DashboardMetrics;
   logs: LogEntry[];
 }) {
-  const hasHalt = plcs.some((p) => isHaltPhase(p.phase));
-  const hasAlert = plcs.some(
-    (p) => isAlertPhase(p.phase) && p.registers.some((r) => r.strategy === "Alert" && !r.inSync),
-  );
-  const overallTone: "fail" | "warn" | "ok" = hasHalt
-    ? "fail"
-    : hasAlert
-      ? "warn"
-      : "ok";
-  const overallLabel = hasHalt
-    ? "Halt triggered"
-    : hasAlert
-      ? "Drift detected"
-      : "Control plane healthy";
+  const overall = overallState(plcs, apiState);
 
   return (
     <div className="space-y-6">
@@ -56,14 +46,13 @@ export function DashboardView({
         <MetricCard
           label="Active drift"
           value={formatNumber(metrics.activeDrift)}
-          tone={metrics.activeDrift > 0 ? "warn" : "ok"}
-          hint="unreconciled items"
+          tone={metrics.activeDrift > 0 ? "warn" : overall.tone === "ok" ? "ok" : undefined}
+          hint="read, and not at the desired value"
         />
         <MetricCard
           label="Auto corrections"
           value={formatNumber(metrics.autoCorrections)}
-          tone="ok"
-          hint="silently resolved"
+          hint="written and read back"
         />
       </div>
 
@@ -118,22 +107,24 @@ export function DashboardView({
               Cluster state:{" "}
               <span
                 className={
-                  overallTone === "ok"
+                  overall.tone === "ok"
                     ? "text-emerald-400"
-                    : overallTone === "warn"
+                    : overall.tone === "warn"
                       ? "text-amber-400"
-                      : "text-red-400"
+                      : overall.tone === "fail"
+                        ? "text-red-400"
+                        : "text-zinc-400"
                 }
               >
-                {overallLabel}
+                {overall.label}
               </span>
             </span>
           </div>
         </Card>
 
         <Card
-          title="Reconciliation log"
-          description="Bounded event stream from the operator / API"
+          title="Console log"
+          description="Sync requests made in this browser tab"
           className="lg:col-span-5"
         >
           <div className="max-h-56 overflow-y-auto rounded-xl border border-zinc-800/80 bg-zinc-950/80 p-4 font-mono text-[11px] text-zinc-300">
@@ -165,11 +156,7 @@ export function DashboardView({
             )}
           </div>
           <div className="mt-3 flex items-center justify-between text-[11px] text-zinc-500">
-            <span>Bundled demo stream until SSE upstream is reachable</span>
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              streaming
-            </span>
+            <span>Operator logs and cluster events are not streamed here</span>
           </div>
         </Card>
       </div>

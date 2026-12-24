@@ -40,8 +40,6 @@ spec:
                   default: ModbusTCP
                   enum:
                     - ModbusTCP
-                    - OpcUa
-                    - EtherNetIP
                   description: "Protocol used to communicate with the PLC"
                 registers:
                   type: array
@@ -128,6 +126,15 @@ spec:
                         type: string
                       lastCorrectionAt:
                         type: string
+                      recentCorrections:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            timestamp:
+                              type: string
+                            value:
+                              type: integer
                       strategy:
                         type: string
                         enum:

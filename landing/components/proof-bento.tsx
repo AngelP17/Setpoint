@@ -77,7 +77,7 @@ function RegisterValueGraph() {
               <div className="mt-1 font-mono text-sm text-ink-200">conveyor-speed | 4001</div>
             </div>
             <div className="flex items-center gap-2 font-mono text-[11px] text-ok-500">
-              <span className="h-1.5 w-1.5 rounded-full bg-ok-500" /> in sync
+              desired = actual
             </div>
           </div>
           <div className="mt-3">
@@ -97,7 +97,7 @@ function RegisterValueGraph() {
 function CLIBlock() {
   return (
     <BentoCard className="md:col-span-5">
-      <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><TerminalWindow className="h-3.5 w-3.5 text-arc-300" weight="bold" /> proof command, abridged</div>
+      <div className="flex items-center gap-2 font-mono text-[10px] text-ink-400"><TerminalWindow className="h-3.5 w-3.5 text-arc-300" weight="bold" /> proof command, example output</div>
       <pre className="mt-2 overflow-x-auto rounded-lg border border-ink-700/60 bg-ink-900/60 p-3 font-mono text-[12px] leading-[1.55] text-ink-100">
         <code>
 {`$ make flagship-proof
@@ -167,7 +167,7 @@ function AuditReport() {
           </h3>
         </div>
         <div className="hidden shrink-0 rounded-md border border-ok-500/40 bg-ok-500/10 px-3 py-1.5 font-mono text-[11px] text-ok-500 md:block">
-          VERIFIED | PASS
+          EXAMPLE | PASS
         </div>
       </div>
 
@@ -202,8 +202,8 @@ export function ProofBento() {
           </h2>
           <p className="mt-3 max-w-[58ch] text-pretty text-base leading-relaxed text-ink-300">
             The strongest claim in this project is simple: an Alert-policy register must
-            never be auto-corrected. The page shows the command, telemetry, and verdict
-            that back that claim.
+            never be auto-corrected. The proof run checks it on every change. The
+            cards below are examples of what a run prints and writes.
           </p>
         </div>
         <div className="grid grid-cols-1 gap-5 md:grid-cols-12 md:gap-6">
