@@ -152,7 +152,7 @@ export function Hero() {
             <div className="overflow-hidden rounded-[18px] border border-ink-700/70 bg-ink-950/60">
               <div className="flex items-center justify-between border-b border-ink-700/60 px-4 py-2 font-mono text-[11px] text-ink-400">
                 <span>conveyor-speed | 4001</span>
-                <span className="text-ok-500">in sync</span>
+                <span>illustration</span>
               </div>
               <div className="px-3 py-3">
                 <HeroTrace />
@@ -166,9 +166,9 @@ export function Hero() {
             <div className="mt-3 grid grid-cols-2 gap-3">
               <div className="rounded-[18px] border border-ink-700/60 bg-ink-900/80 p-4">
                 <div className="font-mono text-[10px] text-ink-400">proof gate</div>
-                <div className="mt-2 font-mono text-2xl text-arc-300">PASS</div>
+                <div className="mt-2 font-mono text-2xl text-arc-300">PASS or FAIL</div>
                 <p className="mt-2 text-xs leading-relaxed text-ink-400">
-                  Alert-policy drift was detected. No forbidden write.
+                  PASS needs Alert-policy drift detected and no forbidden write.
                 </p>
               </div>
               <div className="rounded-[18px] border border-ink-700/60 bg-ink-900/80 p-4">

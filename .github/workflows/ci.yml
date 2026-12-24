@@ -68,6 +68,28 @@ jobs:
             target/release/mock-plc
             target/release/drift-simulator
 
+  landing:
+    name: landing and console
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  proof-scripts:
+    name: proof script checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test_aggregate_proof.py
+
   helm-lint:
     name: helm lint
     runs-on: ubuntu-latest

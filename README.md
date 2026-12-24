@@ -76,7 +76,7 @@ The proof refuses any kubectl context other than `kind-setpoint-e2e`, because it
 </tr>
 <tr>
 <td><img src="docs/screenshots/landing-home.png" alt="Setpoint landing page hero and platform overview" width="480" /></td>
-<td><img src="docs/screenshots/landing-proof.png" alt="Setpoint proof section showing command, telemetry, and verdict" width="480" /></td>
+<td><img src="docs/screenshots/landing-proof.png" alt="Setpoint proof section with example command output, trace and report" width="480" /></td>
 </tr>
 <tr>
 <td align="center"><b>Control loop</b></td>
@@ -91,7 +91,7 @@ The proof refuses any kubectl context other than `kind-setpoint-e2e`, because it
 <td align="center"><b>Flagship proof</b></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/landing-console.png" alt="Setpoint console showing dashboard and policy simulation" width="480" /></td>
+<td><img src="docs/screenshots/landing-console.png" alt="Setpoint console dashboard reading a local API server with simulated PLCs" width="480" /></td>
 <td><img src="docs/screenshots/05-kubectl-events-drift.png" alt="kubectl events showing DriftDetected warnings" width="480" /></td>
 </tr>
 </table>

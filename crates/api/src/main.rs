@@ -116,7 +116,9 @@ async fn simulate_policy_route(
             "cooldownSecs cannot exceed 86400 (24h)",
         ));
     }
-    Ok(Json(evaluate(&body)))
+    evaluate(&body)
+        .map(Json)
+        .ok_or_else(|| ApiError::bad_request("strategy must be Auto, Alert or Halt"))
 }
 
 async fn stream_events_route() -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {

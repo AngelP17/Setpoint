@@ -35,8 +35,10 @@ rules:
       - industrialplcs/finalizers
     verbs:
       - update
+  # The operator writes events through events.k8s.io, not the core group.
   - apiGroups:
       - ""
+      - events.k8s.io
     resources:
       - events
     verbs:

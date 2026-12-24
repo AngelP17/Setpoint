@@ -41,7 +41,7 @@ after="$ARTIFACTS_DIR/drift-after.json"
 selector='.status.registers[] | select(.address == $addr and .strategy == $policy)'
 b=$(jq -cer --argjson addr "$ADDR" --arg policy "$POLICY" "$selector" "$before")
 a=$(jq -cer --argjson addr "$ADDR" --arg policy "$POLICY" "$selector" "$after")
-DETECTED=$(jq '[.status.registers[]? | select(.inSync == false)] | length' "$after")
+DETECTED=$(jq '[.status.registers[]? | select(.inSync == false and .currentValue != null)] | length' "$after")
 AUTO_CORRECTED=$(jq '[.status.registers[]? | select(.strategy == "Auto" and .correctionsApplied > 0)] | length' "$after")
 ALERT_OVERCORRECTED=$(jq '[.status.registers[]? | select(.strategy == "Alert" and .correctionsApplied > 0)] | length' "$after")
 WRITE_ATTEMPTS=$(grep -Ec "MODBUS_WRITE_ATTEMPT address=$ADDR value=" "$ARTIFACTS_DIR/mock-plc.log" || true)
@@ -54,6 +54,11 @@ if ! jq -e --argjson before "$(jq '.driftEvents' <<<"$b")" '.driftEvents > $befo
 NEW_DRIFT_EVENTS=$(jq -n --argjson b "$(jq '.driftEvents' <<<"$b")" --argjson a "$(jq '.driftEvents' <<<"$a")" '$a - $b')
 if (( NEW_DRIFT_EVENTS > ${MAX_DRIFT_EVENTS:-30} )); then reject "$NEW_DRIFT_EVENTS drift events: operator is polling faster than pollIntervalSecs"; fi
 if [[ "$ALERT_OVERCORRECTED" -ne 0 ]]; then reject "Alert policy was auto-corrected"; fi
+# The metrics and events are evidence too: a run that recorded neither is not a pass.
+if ! awk -v s="strategy=\"$POLICY\"" '/^setpoint_drift_events_total\{/ && index($0, s) && $NF > 0 {found=1} END {exit !found}' "$ARTIFACTS_DIR/prometheus-metrics.txt"; then reject "No $POLICY drift in the operator metrics"; fi
+EVENT="DriftDetected"
+if [[ "$POLICY" == Halt ]]; then EVENT="HaltTriggered"; fi
+if ! grep -q "$EVENT" "$ARTIFACTS_DIR/kubernetes-events.txt"; then reject "No $EVENT Kubernetes event"; fi
 case "$POLICY" in
     Auto)
         if [[ "$WRITE_ATTEMPTS" != 2 ]] || ! jq -e '.before == .after and (.samples | length > 0)' "$ARTIFACTS_DIR/plc-readback.json" >/dev/null || ! jq -e --argjson before "$(jq '.correctionsApplied' <<<"$b")" '.inSync == true and .correctionsApplied == ($before + 1)' <<<"$a" >/dev/null; then reject "Auto did not independently restore drift with exactly one correction"; fi

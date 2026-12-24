@@ -25,30 +25,31 @@ pub struct SimulationResponse {
     pub decision: String,
 }
 
-pub fn parse_strategy(input: &str) -> RemediationStrategy {
+pub fn parse_strategy(input: &str) -> Option<RemediationStrategy> {
     match input {
-        "Halt" => RemediationStrategy::Halt,
-        "Alert" => RemediationStrategy::Alert,
-        _ => RemediationStrategy::Auto,
+        "Auto" => Some(RemediationStrategy::Auto),
+        "Halt" => Some(RemediationStrategy::Halt),
+        "Alert" => Some(RemediationStrategy::Alert),
+        _ => None,
     }
 }
 
-pub fn build_context(req: &SimulationRequest) -> PolicyContext {
+pub fn build_context(req: &SimulationRequest) -> Option<PolicyContext> {
     let last_correction_at = req
         .last_correction_elapsed_secs
         .map(|s| chrono::Utc::now() - chrono::Duration::seconds(s as i64));
 
-    PolicyContext {
+    Some(PolicyContext {
         plc_name: "simulated-plc".to_string(),
         register_name: "simulated-register".to_string(),
         desired_value: req.desired_value,
         current_value: req.current_value,
-        strategy: parse_strategy(&req.strategy),
+        strategy: parse_strategy(&req.strategy)?,
         last_correction_at,
         corrections_last_hour: req.corrections_last_hour,
         max_corrections_per_hour: req.max_corrections_per_hour,
         cooldown_secs: req.cooldown_secs,
-    }
+    })
 }
 
 pub fn map_decision(req: &SimulationRequest, decision: PolicyDecision) -> SimulationResponse {
@@ -104,10 +105,10 @@ pub fn map_decision(req: &SimulationRequest, decision: PolicyDecision) -> Simula
     }
 }
 
-pub fn evaluate(req: &SimulationRequest) -> SimulationResponse {
-    let ctx = build_context(req);
-    let decision = PolicyEngine::evaluate(&ctx);
-    map_decision(req, decision)
+/// None when the request names a strategy that does not exist.
+pub fn evaluate(req: &SimulationRequest) -> Option<SimulationResponse> {
+    let decision = PolicyEngine::evaluate(&build_context(req)?);
+    Some(map_decision(req, decision))
 }
 
 #[cfg(test)]
@@ -127,18 +128,20 @@ mod tests {
     }
 
     #[test]
-    fn parse_strategy_defaults_unknown_to_auto() {
-        assert_eq!(parse_strategy("Halt"), RemediationStrategy::Halt);
-        assert_eq!(parse_strategy("Alert"), RemediationStrategy::Alert);
-        assert_eq!(parse_strategy("Auto"), RemediationStrategy::Auto);
-        assert_eq!(parse_strategy(""), RemediationStrategy::Auto);
-        assert_eq!(parse_strategy("something"), RemediationStrategy::Auto);
+    fn an_unknown_strategy_gets_no_verdict() {
+        assert_eq!(parse_strategy("Halt"), Some(RemediationStrategy::Halt));
+        assert_eq!(parse_strategy("Alert"), Some(RemediationStrategy::Alert));
+        assert_eq!(parse_strategy("Auto"), Some(RemediationStrategy::Auto));
+        for unknown in ["", "something", "halt"] {
+            assert_eq!(parse_strategy(unknown), None);
+            assert_eq!(evaluate(&req(unknown, 1200, 1200)), None);
+        }
     }
 
     #[test]
     fn evaluates_in_sync_to_noop() {
         let r = req("Auto", 1200, 1200);
-        let out = evaluate(&r);
+        let out = evaluate(&r).unwrap();
         assert_eq!(out.decision, "noop");
         assert_eq!(out.verdict, "In Sync");
         assert_eq!(out.strategy, "Auto");
@@ -147,7 +150,7 @@ mod tests {
     #[test]
     fn halt_strategy_maps_to_halt_decision() {
         let r = req("Halt", 100, 200);
-        let out = evaluate(&r);
+        let out = evaluate(&r).unwrap();
         assert_eq!(out.decision, "halt");
         assert!(out.risk.contains("Critical"));
         assert!(out.action.contains("not a safety-certified emergency stop"));
@@ -156,7 +159,7 @@ mod tests {
     #[test]
     fn alert_strategy_maps_to_detect_only_even_with_drift() {
         let r = req("Alert", 100, 9999);
-        let out = evaluate(&r);
+        let out = evaluate(&r).unwrap();
         assert_eq!(out.decision, "detectOnly");
         assert_eq!(out.verdict, "Drift Detected");
     }
@@ -164,7 +167,7 @@ mod tests {
     #[test]
     fn auto_strategy_emits_correct() {
         let r = req("Auto", 100, 250);
-        let out = evaluate(&r);
+        let out = evaluate(&r).unwrap();
         assert_eq!(out.decision, "correct");
         assert!(out.action.contains("100"));
     }
@@ -174,7 +177,7 @@ mod tests {
         let mut r = req("Auto", 100, 250);
         r.last_correction_elapsed_secs = Some(5);
         r.cooldown_secs = 30;
-        let out = evaluate(&r);
+        let out = evaluate(&r).unwrap();
         assert_eq!(out.decision, "skip");
         assert!(out.reason.to_lowercase().contains("cooldown"));
     }
@@ -186,7 +189,7 @@ mod tests {
         r.cooldown_secs = 30;
         r.corrections_last_hour = 5;
         r.max_corrections_per_hour = 5;
-        let out = evaluate(&r);
+        let out = evaluate(&r).unwrap();
         assert_eq!(out.decision, "skip");
         assert!(out.reason.to_lowercase().contains("max"));
     }

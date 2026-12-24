@@ -29,7 +29,7 @@ const normaliseStatusRegister = (
     address: asNumber(reg.address, 0),
     currentValue:
       typeof reg.currentValue === "number" ? reg.currentValue : undefined,
-    inSync: asBool(reg.inSync, true),
+    inSync: asBool(reg.inSync, false),
     driftEvents: asNumber(reg.driftEvents, 0),
     correctionsApplied: asNumber(reg.correctionsApplied, 0),
     strategy: normaliseStrategy(reg.strategy),
@@ -52,7 +52,7 @@ const toRegisterView = (
     address: spec.address,
     desiredValue: spec.desiredValue,
     currentValue: safeStatus?.currentValue,
-    inSync: safeStatus?.inSync ?? true,
+    inSync: safeStatus?.inSync ?? false,
     strategy: normaliseStrategy(spec.remediation?.strategy),
     criticality: asString(spec.criticality, "Medium"),
     driftEvents: safeStatus?.driftEvents ?? 0,

@@ -10,6 +10,10 @@ Halt marks the `IndustrialPLC` phase `Failed`. It is an operator status, not a s
 | Each resource is polled at its `pollIntervalSecs`, not on the operator's own status writes | `reconcile_trigger` in `controller.rs`; drift-event limit in `scripts/aggregate-proof.sh` | `a_status_patch_does_not_trigger_another_reconcile`, `a_manual_sync_request_triggers_a_reconcile`; every kind proof run |
 | Alert drift detected on the injected register | `scripts/aggregate-proof.sh` | `drift-after.json` |
 | Alert policy does not write in the tested scenario | `scripts/modbus-proof.py`; mock PLC write-attempt log | `plc-readback.json`, `mock-plc.log`, `proof.json` |
+| A register is in sync only after a matching read; a failed read, an unreachable PLC and an unconfirmed write are not | `crates/operator/src/crd.rs`, `write_and_confirm` and `audit_action` in `controller.rs` | `a_failed_read_is_never_recorded_as_reconciled`, `a_write_is_a_correction_only_when_the_readback_matches`, `a_register_is_not_in_sync_before_it_was_read` |
+| `cooldownSecs` and `maxCorrectionsPerHour` hold on a cluster | `recentCorrections` in both CRD files | `both_crd_files_keep_every_status_field`: the API server drops status fields the CRD does not list |
+| The console shows healthy only for a live, matching read of every register | `landing/app/console/_lib/health.ts` | `landing/test/no-false-ok.test.ts` |
+| A proof run without drift metrics or Kubernetes events fails | `scripts/aggregate-proof.sh` | `scripts/test_aggregate_proof.py` |
 | Prometheus exposure | `crates/operator/src/metrics.rs` | `prometheus-metrics.txt` |
 | Multi-replica leader election and failover | `crates/operator/src/leader.rs` | `two_replicas_elect_one_leader_and_fail_over_after_expiry`, `stale_resource_version_loses_the_race`; kind proof `scripts/leader-failover-proof.sh` |
 | Modbus disconnect, timeout, and reconnect | `crates/operator/src/plc_client.rs` | `disconnect_fails_the_call_and_the_next_call_reconnects`, `read_times_out_when_the_peer_accepts_and_stalls`, `connect_attempt_stays_inside_the_deadline` |

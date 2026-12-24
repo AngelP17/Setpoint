@@ -43,16 +43,14 @@ pub struct IndustrialPLCSpec {
 pub enum PLCProtocol {
     #[default]
     ModbusTCP,
+    // The CRD no longer accepts these two. They stay here so that a resource stored
+    // before that still loads, and is then reported as unsupported.
     OpcUa,
     EtherNetIP,
 }
 
 fn default_port() -> u16 {
     502
-}
-
-fn default_in_sync() -> bool {
-    true
 }
 
 /// A single Modbus holding register monitored by the operator.
@@ -162,7 +160,7 @@ pub struct IndustrialPLCStatus {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterStatus {
     /// Logical register name
@@ -171,12 +169,12 @@ pub struct RegisterStatus {
     /// Modbus register address
     pub address: u16,
 
-    /// Most recently read value
+    /// Value from the latest read. Empty when the register was never read or the
+    /// latest read failed.
     pub current_value: Option<u16>,
 
-    /// Whether the register matches desired state. Defaults to true
-    /// (we trust the spec until drift is observed).
-    #[serde(default = "default_in_sync")]
+    /// Whether the latest read matched the desired value. False until a read says so.
+    #[serde(default)]
     pub in_sync: bool,
 
     /// Number of drift events detected on this register
@@ -185,14 +183,14 @@ pub struct RegisterStatus {
     /// Number of successful corrections on this register
     pub corrections_applied: u32,
 
-    /// List of recent corrections applied within the last hour
+    /// Correction writes in the last hour. The cooldown and the hourly limit count these.
     #[serde(default)]
     pub recent_corrections: Vec<CorrectionRecord>,
 
     /// RFC3339 timestamp of the last drift event
     pub last_drift_at: Option<String>,
 
-    /// RFC3339 timestamp of the last successful correction
+    /// RFC3339 timestamp of the last correction write, confirmed or not
     pub last_correction_at: Option<String>,
 
     /// Remediation strategy in effect
@@ -247,20 +245,29 @@ impl IndustrialPLCStatus {
         self.registers.iter().find(|r| r.name == name)
     }
 
+    /// Names of registers with no value from the latest read.
+    pub fn unread_registers(&self) -> Vec<String> {
+        self.registers
+            .iter()
+            .filter(|r| r.current_value.is_none())
+            .map(|r| r.name.clone())
+            .collect()
+    }
+
     /// Recompute the aggregate phase + message from current per-register status.
     pub fn aggregate(&mut self) {
-        let any_drift = self.registers.iter().any(|r| !r.in_sync);
-        let all_known = self.registers.iter().all(|r| r.current_value.is_some());
+        let any_drift = self.registers.iter().any(|r| r.drifted());
+        let unread = self.unread_registers();
 
         let halt_drift = self
             .registers
             .iter()
-            .any(|r| !r.in_sync && matches!(r.strategy, RemediationStrategy::Halt));
+            .any(|r| r.drifted() && matches!(r.strategy, RemediationStrategy::Halt));
         self.phase = if halt_drift {
             PLCPhase::Failed
         } else if any_drift {
             PLCPhase::DriftDetected
-        } else if all_known && !self.registers.is_empty() {
+        } else if unread.is_empty() && !self.registers.is_empty() {
             PLCPhase::Connected
         } else {
             PLCPhase::Connecting
@@ -270,14 +277,14 @@ impl IndustrialPLCStatus {
             let drifted: Vec<&str> = self
                 .registers
                 .iter()
-                .filter(|r| !r.in_sync)
+                .filter(|r| r.drifted())
                 .map(|r| r.name.as_str())
                 .collect();
             format!("Drift detected on register(s): {}", drifted.join(", "))
-        } else if all_known {
+        } else if unread.is_empty() {
             "All registers in sync".to_string()
         } else {
-            "Connecting to PLC...".to_string()
+            format!("Waiting for a reading of: {}", unread.join(", "))
         };
 
         self.last_update = Some(chrono::Utc::now().to_rfc3339());
@@ -287,6 +294,15 @@ impl IndustrialPLCStatus {
         if let Some(r) = self.register_mut(name) {
             r.current_value = Some(value);
             r.in_sync = true;
+        }
+        self.aggregate();
+    }
+
+    /// The latest read failed, so an earlier value no longer says anything about now.
+    pub fn mark_unread(&mut self, name: &str) {
+        if let Some(r) = self.register_mut(name) {
+            r.current_value = None;
+            r.in_sync = false;
         }
         self.aggregate();
     }
@@ -310,14 +326,20 @@ impl IndustrialPLCStatus {
     pub fn mark_corrected(&mut self, name: &str, value: u16) {
         if let Some(r) = self.register_mut(name) {
             r.corrections_applied += 1;
-            let now = chrono::Utc::now().to_rfc3339();
-            r.last_correction_at = Some(now.clone());
-            r.recent_corrections.push(CorrectionRecord {
-                timestamp: now,
-                value,
-            });
+            r.record_write(value);
         }
         self.mark_synced(name, value);
+    }
+
+    /// A correction the PLC accepted but a readback did not confirm. It counts towards
+    /// the cooldown and the hourly limit, not as an applied correction.
+    pub fn mark_unconfirmed(&mut self, name: &str, desired: u16, actual: Option<u16>) {
+        if let Some(r) = self.register_mut(name) {
+            r.record_write(desired);
+            r.current_value = actual;
+            r.in_sync = false;
+        }
+        self.aggregate();
     }
 
     pub fn set_error(&mut self, error: String) {
@@ -328,21 +350,23 @@ impl IndustrialPLCStatus {
     }
 }
 
-impl Default for RegisterStatus {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            address: 0,
-            current_value: None,
-            // Default to true: we trust the spec until drift is observed.
-            in_sync: true,
-            drift_events: 0,
-            corrections_applied: 0,
-            recent_corrections: Vec::new(),
-            last_drift_at: None,
-            last_correction_at: None,
-            strategy: RemediationStrategy::default(),
-        }
+impl RegisterStatus {
+    /// Read, and different from the desired value. An unread register is not drift.
+    pub fn drifted(&self) -> bool {
+        self.current_value.is_some() && !self.in_sync
+    }
+
+    fn record_write(&mut self, value: u16) {
+        let now = chrono::Utc::now();
+        let cutoff = now - chrono::Duration::hours(1);
+        self.recent_corrections.retain(|c| {
+            chrono::DateTime::parse_from_rfc3339(&c.timestamp).is_ok_and(|at| at > cutoff)
+        });
+        self.last_correction_at = Some(now.to_rfc3339());
+        self.recent_corrections.push(CorrectionRecord {
+            timestamp: now.to_rfc3339(),
+            value,
+        });
     }
 }
 
@@ -416,6 +440,62 @@ mod tests {
         status.mark_synced("print-head-position", 1200);
         assert!(matches!(status.phase, PLCPhase::Connected));
         assert_eq!(status.message, "All registers in sync");
+    }
+
+    #[test]
+    fn a_register_is_not_in_sync_before_it_was_read() {
+        let mut status = IndustrialPLCStatus::new(&spec_two_registers());
+        assert!(status.registers.iter().all(|r| !r.in_sync && !r.drifted()));
+        status.mark_synced("conveyor-speed", 2500);
+        assert_eq!(
+            status.message,
+            "Waiting for a reading of: print-head-position"
+        );
+    }
+
+    #[test]
+    fn a_failed_read_takes_back_in_sync() {
+        let mut status = IndustrialPLCStatus::new(&spec_two_registers());
+        status.mark_synced("conveyor-speed", 2500);
+        status.mark_synced("print-head-position", 1200);
+        status.mark_unread("print-head-position");
+        assert!(matches!(status.phase, PLCPhase::Connecting));
+        let register = status.register("print-head-position").unwrap();
+        assert!(!register.in_sync);
+        assert_eq!(register.current_value, None);
+    }
+
+    #[test]
+    fn an_unconfirmed_write_counts_towards_the_limit_but_not_as_a_fix() {
+        let mut status = IndustrialPLCStatus::new(&spec_two_registers());
+        status.mark_unconfirmed("conveyor-speed", 2500, Some(900));
+        let register = status.register("conveyor-speed").unwrap();
+        assert!(register.drifted());
+        assert_eq!(register.corrections_applied, 0);
+        assert_eq!(register.recent_corrections.len(), 1);
+        assert!(register.last_correction_at.is_some());
+    }
+
+    /// The API server drops status fields that the CRD does not list, without an error.
+    #[test]
+    fn both_crd_files_keep_every_status_field() {
+        let mut status = IndustrialPLCStatus::new(&spec_two_registers());
+        status.set_error("example".into());
+        status.mark_corrected("conveyor-speed", 2500);
+        let status = serde_json::to_value(&status).unwrap();
+        let register = &status["registers"][0];
+        let correction = &register["recentCorrections"][0];
+        for file in ["k8s/crd.yaml", "charts/setpoint/templates/crd.yaml"] {
+            let path = format!("{}/../../{file}", env!("CARGO_MANIFEST_DIR"));
+            let crd = std::fs::read_to_string(path).unwrap();
+            let schema = crd.split("            status:\n").nth(1).unwrap();
+            for object in [&status, register, correction] {
+                for field in object.as_object().unwrap().keys() {
+                    assert!(schema.contains(&format!(" {field}:\n")), "{file}: {field}");
+                }
+            }
+            assert!(!crd.contains("OpcUa") && !crd.contains("EtherNetIP"));
+        }
     }
 
     #[test]
