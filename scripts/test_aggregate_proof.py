@@ -62,4 +62,12 @@ for policy in CASES:
         ("mock-plc.log", ""),
     ]:
         assert verdict(policy, gap)["verdict"] == "FAIL", (policy, gap)
+
+# A register that could not be read is unknown. It is not counted as drift.
+with tempfile.TemporaryDirectory() as tmp:
+    artifacts(pathlib.Path(tmp), "Alert")
+    after = json.loads((pathlib.Path(tmp) / "drift-after.json").read_text())
+after["status"]["registers"].append({"address": 4009, "strategy": "Alert", "inSync": False})
+proof = verdict("Alert", ("drift-after.json", json.dumps(after)))
+assert proof["detection"]["registers_in_drift"] == 1, proof
 print("aggregate-proof.sh: 3 complete runs pass, 12 incomplete runs fail")

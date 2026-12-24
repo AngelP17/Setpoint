@@ -41,7 +41,7 @@ after="$ARTIFACTS_DIR/drift-after.json"
 selector='.status.registers[] | select(.address == $addr and .strategy == $policy)'
 b=$(jq -cer --argjson addr "$ADDR" --arg policy "$POLICY" "$selector" "$before")
 a=$(jq -cer --argjson addr "$ADDR" --arg policy "$POLICY" "$selector" "$after")
-DETECTED=$(jq '[.status.registers[]? | select(.inSync == false)] | length' "$after")
+DETECTED=$(jq '[.status.registers[]? | select(.inSync == false and .currentValue != null)] | length' "$after")
 AUTO_CORRECTED=$(jq '[.status.registers[]? | select(.strategy == "Auto" and .correctionsApplied > 0)] | length' "$after")
 ALERT_OVERCORRECTED=$(jq '[.status.registers[]? | select(.strategy == "Alert" and .correctionsApplied > 0)] | length' "$after")
 WRITE_ATTEMPTS=$(grep -Ec "MODBUS_WRITE_ATTEMPT address=$ADDR value=" "$ARTIFACTS_DIR/mock-plc.log" || true)
