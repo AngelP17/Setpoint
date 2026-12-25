@@ -7,6 +7,8 @@ mod metrics;
 mod plc_client;
 mod policy;
 mod reconcile_safety;
+#[cfg(test)]
+mod reconcile_tests;
 
 use crate::controller::{error_policy, reconcile, reconcile_trigger, Context};
 use crate::crd::IndustrialPLC;

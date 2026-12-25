@@ -1,0 +1,233 @@
+//! Runs the real `reconcile` against a small in-process Kubernetes API and Modbus peer.
+
+use crate::controller::{reconcile, Context, Error};
+use crate::crd::IndustrialPLC;
+use crate::metrics::OperatorMetrics;
+use axum::extract::State;
+use axum::http::Method;
+use axum::routing::any;
+use axum::{Json, Router};
+use kube::runtime::controller::Action;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+/// One IndustrialPLC as the API server stores it. Patches are JSON merge patches.
+type Stored = Arc<Mutex<Value>>;
+
+fn merge(target: &mut Value, patch: Value) {
+    match patch {
+        Value::Object(fields) => {
+            if !target.is_object() {
+                *target = json!({});
+            }
+            for (key, value) in fields {
+                if value.is_null() {
+                    target.as_object_mut().unwrap().remove(&key);
+                } else {
+                    merge(&mut target[key.as_str()], value);
+                }
+            }
+        }
+        value => *target = value,
+    }
+}
+
+async fn api(
+    State(plc): State<Stored>,
+    method: Method,
+    uri: axum::http::Uri,
+    body: String,
+) -> Json<Value> {
+    let path = uri.path();
+    if path.ends_with("/events") {
+        return Json(serde_json::from_str(&body).unwrap());
+    }
+    if path.ends_with("/industrialplcs") {
+        return Json(json!({
+            "apiVersion": "setpoint.io/v1", "kind": "IndustrialPLCList",
+            "metadata": {}, "items": [plc.lock().unwrap().clone()],
+        }));
+    }
+    let mut plc = plc.lock().unwrap();
+    if method == Method::PATCH {
+        merge(&mut plc, serde_json::from_str(&body).unwrap());
+    }
+    Json(plc.clone())
+}
+
+/// A register that takes writes. `answer_writes` off is a lost reply, `accept_writes`
+/// off is a device that keeps its own value.
+struct Device {
+    value: AtomicU16,
+    writes: AtomicU32,
+    answer_writes: AtomicBool,
+    accept_writes: AtomicBool,
+}
+
+async fn modbus(listener: TcpListener, device: Arc<Device>) {
+    while let Ok((mut socket, _)) = listener.accept().await {
+        let device = Arc::clone(&device);
+        tokio::spawn(async move {
+            let mut buf = [0_u8; 260];
+            while matches!(socket.read(&mut buf).await, Ok(12..)) {
+                if buf[7] == 3 {
+                    let [high, low] = device.value.load(Ordering::SeqCst).to_be_bytes();
+                    let reply = [buf[0], buf[1], 0, 0, 0, 5, buf[6], 3, 2, high, low];
+                    let _ = socket.write_all(&reply).await;
+                } else {
+                    device.writes.fetch_add(1, Ordering::SeqCst);
+                    if device.accept_writes.load(Ordering::SeqCst) {
+                        let value = u16::from_be_bytes([buf[10], buf[11]]);
+                        device.value.store(value, Ordering::SeqCst);
+                    }
+                    if !device.answer_writes.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let _ = socket.write_all(&buf[..12]).await;
+                }
+            }
+        });
+    }
+}
+
+struct Cluster {
+    stored: Stored,
+    device: Arc<Device>,
+    ctx: Arc<Context>,
+}
+
+impl Cluster {
+    async fn start(registers: Value) -> Self {
+        let device = Arc::new(Device {
+            value: AtomicU16::new(900),
+            writes: AtomicU32::new(0),
+            answer_writes: AtomicBool::new(true),
+            accept_writes: AtomicBool::new(true),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(modbus(listener, Arc::clone(&device)));
+
+        let stored: Stored = Arc::new(Mutex::new(json!({
+            "apiVersion": "setpoint.io/v1", "kind": "IndustrialPLC",
+            "metadata": {
+                "name": "line-1", "namespace": "factory", "uid": format!("uid-{port}"),
+                "generation": 1, "finalizers": ["setpoint.io/finalizer"],
+            },
+            "spec": { "deviceAddress": "127.0.0.1", "port": port, "registers": registers },
+        })));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new()
+            .fallback(any(api))
+            .with_state(Arc::clone(&stored));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let client = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        let ctx = Arc::new(Context {
+            client,
+            metrics: Arc::new(OperatorMetrics::new().unwrap()),
+            reporter: "test".to_string().into(),
+        });
+        Self {
+            stored,
+            device,
+            ctx,
+        }
+    }
+
+    /// One pass over the resource as it is stored now.
+    async fn pass(&self) {
+        self.try_pass().await.unwrap();
+    }
+
+    async fn try_pass(&self) -> Result<Action, Error> {
+        crate::leader::hold_leadership_for_test();
+        let plc: IndustrialPLC =
+            serde_json::from_value(self.stored.lock().unwrap().clone()).unwrap();
+        reconcile(Arc::new(plc), Arc::clone(&self.ctx)).await
+    }
+
+    fn status(&self) -> Value {
+        self.stored.lock().unwrap()["status"].clone()
+    }
+}
+
+fn register(name: &str, address: u16) -> Value {
+    json!({
+        "name": name, "address": address, "desiredValue": 2500,
+        "remediation": { "strategy": "Auto", "cooldownSecs": 0, "maxCorrectionsPerHour": 2 },
+    })
+}
+
+#[tokio::test]
+async fn a_write_without_a_reply_counts_towards_the_hourly_limit() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    cluster.device.answer_writes.store(false, Ordering::SeqCst);
+    cluster.device.accept_writes.store(false, Ordering::SeqCst);
+    for _ in 0..5 {
+        cluster.pass().await;
+    }
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 2);
+    let speed = &cluster.status()["registers"][0];
+    assert_eq!(speed["correctionsApplied"], 0);
+    assert_eq!(speed["inSync"], false);
+}
+
+#[tokio::test]
+async fn a_write_counts_towards_the_hourly_limit_when_the_audit_block_cannot_be_saved() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    cluster.device.accept_writes.store(false, Ordering::SeqCst);
+    cluster.stored.lock().unwrap()["metadata"]["uid"] =
+        json!(format!("{}1", crate::crypto::UNWRITABLE_AUDIT_UID));
+    for _ in 0..5 {
+        let error = cluster.try_pass().await.unwrap_err();
+        assert!(matches!(error, Error::Audit(_)), "{error}");
+    }
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_write_that_landed_without_a_reply_is_confirmed_by_the_readback() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    cluster.device.answer_writes.store(false, Ordering::SeqCst);
+    cluster.pass().await;
+    let status = cluster.status();
+    assert_eq!(status["registers"][0]["correctionsApplied"], 1);
+    assert_eq!(status["registers"][0]["inSync"], true);
+    assert_eq!(status["phase"], "Connected");
+}
+
+#[tokio::test]
+async fn a_register_removed_from_the_spec_leaves_the_status() {
+    let cluster = Cluster::start(json!([register("speed", 1), register("old", 2)])).await;
+    cluster.device.value.store(2500, Ordering::SeqCst);
+    cluster.pass().await;
+    assert_eq!(cluster.status()["phase"], "Connected");
+
+    // The device was unreachable once, then the register was removed.
+    cluster.stored.lock().unwrap()["status"]["registers"][1]["currentValue"] = Value::Null;
+    cluster.stored.lock().unwrap()["status"]["registers"][1]["inSync"] = json!(false);
+    cluster.stored.lock().unwrap()["spec"]["registers"] = json!([register("speed", 1)]);
+    cluster.pass().await;
+    let status = cluster.status();
+    assert_eq!(status["phase"], "Connected", "{}", status["message"]);
+    assert_eq!(status["registers"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_changed_address_or_strategy_reaches_the_status() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    cluster.pass().await;
+    let mut halt = register("speed", 7);
+    halt["remediation"]["strategy"] = json!("Halt");
+    cluster.stored.lock().unwrap()["spec"]["registers"] = json!([halt, register("other", 2)]);
+    cluster.device.value.store(900, Ordering::SeqCst);
+    cluster.pass().await;
+    let status = cluster.status();
+    assert_eq!(status["registers"][0]["address"], 7);
+    assert_eq!(status["registers"][0]["strategy"], "Halt");
+}

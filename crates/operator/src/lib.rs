@@ -7,3 +7,5 @@ pub mod metrics;
 pub mod plc_client;
 pub mod policy;
 pub mod reconcile_safety;
+#[cfg(test)]
+mod reconcile_tests;
