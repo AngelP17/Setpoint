@@ -103,18 +103,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         .clone()
         .unwrap_or_else(|| IndustrialPLCStatus::new(&plc.spec));
 
-    // If the spec has registers that aren't in the status yet, add them.
-    // (Handles a status that was carried over from an older single-register schema.)
-    for r in &plc.spec.registers {
-        if !status.registers.iter().any(|s| s.name == r.name) {
-            status.registers.push(crate::crd::RegisterStatus {
-                name: r.name.clone(),
-                address: r.address,
-                strategy: r.remediation.strategy.clone(),
-                ..Default::default()
-            });
-        }
-    }
+    status.follow_spec(&plc.spec);
 
     // Update managed PLCs count
     let all_plcs = Api::<IndustrialPLC>::all(ctx.client.clone());
@@ -480,17 +469,18 @@ async fn read_or_mark_unread(
     read
 }
 
-/// Writes the desired value and reads it back. The write acknowledgement alone does
-/// not show that the register took the value.
+/// Writes the desired value and reads it back. The readback decides: an acknowledgement
+/// does not show that the register took the value, and a missing one does not show that it
+/// did not. Every attempt counts towards the cooldown and the hourly limit.
 async fn write_and_confirm(
     plc_client: &dyn PLCAdapter,
     register_spec: &crate::crd::RegisterSpec,
     status: &mut IndustrialPLCStatus,
 ) -> anyhow::Result<()> {
     let desired = register_spec.desired_value;
-    plc_client
+    let written = plc_client
         .write_register(register_spec.address, desired)
-        .await?;
+        .await;
     match plc_client.read_register(register_spec.address).await {
         Ok(actual) if actual == desired => {
             status.mark_corrected(&register_spec.name, desired);
@@ -498,7 +488,11 @@ async fn write_and_confirm(
         }
         Ok(actual) => {
             status.mark_unconfirmed(&register_spec.name, desired, Some(actual));
-            anyhow::bail!("wrote {desired}, but the register reads {actual}")
+            let reads = format!("wrote {desired}, but the register reads {actual}");
+            match written {
+                Ok(()) => Err(anyhow::anyhow!(reads)),
+                Err(err) => Err(err.context(reads)),
+            }
         }
         Err(err) => {
             status.mark_unconfirmed(&register_spec.name, desired, None);

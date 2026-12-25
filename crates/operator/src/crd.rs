@@ -237,6 +237,27 @@ impl IndustrialPLCStatus {
         }
     }
 
+    /// Keep one entry per register in the spec, with its current address and strategy.
+    /// An entry for a removed register would never be read again, so it would hold the
+    /// resource in Failed for good.
+    pub fn follow_spec(&mut self, spec: &IndustrialPLCSpec) {
+        let mut previous = std::mem::take(&mut self.registers);
+        self.registers = spec
+            .registers
+            .iter()
+            .map(|r| RegisterStatus {
+                name: r.name.clone(),
+                address: r.address,
+                strategy: r.remediation.strategy.clone(),
+                ..previous
+                    .iter()
+                    .position(|s| s.name == r.name)
+                    .map(|index| previous.swap_remove(index))
+                    .unwrap_or_default()
+            })
+            .collect();
+    }
+
     pub fn register_mut(&mut self, name: &str) -> Option<&mut RegisterStatus> {
         self.registers.iter_mut().find(|r| r.name == name)
     }
@@ -331,7 +352,7 @@ impl IndustrialPLCStatus {
         self.mark_synced(name, value);
     }
 
-    /// A correction the PLC accepted but a readback did not confirm. It counts towards
+    /// A correction write that a readback did not confirm. It counts towards
     /// the cooldown and the hourly limit, not as an applied correction.
     pub fn mark_unconfirmed(&mut self, name: &str, desired: u16, actual: Option<u16>) {
         if let Some(r) = self.register_mut(name) {

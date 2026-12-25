@@ -31,6 +31,11 @@ fn set_leader_until(deadline: Option<Instant>) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn hold_leadership_for_test() {
+    set_leader_until(Some(Instant::now() + Duration::from_secs(60)));
+}
+
 /// `Ok(true)` keeps leadership. A lost race or an API error steps down.
 pub fn leadership_after_attempt(acquired: Option<bool>) -> bool {
     acquired.unwrap_or(false)

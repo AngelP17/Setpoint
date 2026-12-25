@@ -11,7 +11,7 @@ Halt marks the `IndustrialPLC` phase `Failed`. It is an operator status, not a s
 | Alert drift detected on the injected register | `scripts/aggregate-proof.sh` | `drift-after.json` |
 | Alert policy does not write in the tested scenario | `scripts/modbus-proof.py`; mock PLC write-attempt log | `plc-readback.json`, `mock-plc.log`, `proof.json` |
 | A register is in sync only after a matching read; a failed read, an unreachable PLC and an unconfirmed write are not | `crates/operator/src/crd.rs`, `write_and_confirm` and `audit_action` in `controller.rs` | `a_failed_read_is_never_recorded_as_reconciled`, `a_write_is_a_correction_only_when_the_readback_matches`, `a_register_is_not_in_sync_before_it_was_read` |
-| `cooldownSecs` and `maxCorrectionsPerHour` hold on a cluster | `recentCorrections` in both CRD files | `both_crd_files_keep_every_status_field`: the API server drops status fields the CRD does not list |
+| `cooldownSecs` and `maxCorrectionsPerHour` hold on a cluster | `recentCorrections` in both CRD files | `both_crd_files_keep_every_status_field`: the API server drops status fields the CRD does not list. `a_write_without_a_reply_counts_towards_the_hourly_limit` runs the reconcile loop against a device that never answers a write |
 | The console shows healthy only for a live, matching read of every register | `landing/app/console/_lib/health.ts` | `landing/test/no-false-ok.test.ts` |
 | A proof run without drift metrics or Kubernetes events fails | `scripts/aggregate-proof.sh` | `scripts/test_aggregate_proof.py` |
 | Prometheus exposure | `crates/operator/src/metrics.rs` | `prometheus-metrics.txt` |
