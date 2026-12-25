@@ -45,7 +45,7 @@ The operator watches the Kubernetes API. It does not read git, and the repo ship
    A protocol other than Modbus TCP also sets `Failed`, because no other adapter exists.
 4. Read each register and ask the policy what to do. A register whose latest read failed has no `currentValue` and `inSync: false`, and the phase becomes `Failed` with its name.
 5. For an `Auto` correction, fetch the resource again. Write only if the generation and desired value have not changed and this replica still leads. Then read the register back. Only a matching readback counts as a correction. Every write attempt counts towards the cooldown and the hourly limit, also when the PLC never answered it.
-6. Append an audit block with the action `Reconciled`, `DriftDetected` or `ReadFailed`, patch the status, and requeue after the shortest `pollIntervalSecs` on the resource.
+6. Append an audit block with the action `Reconciled`, `DriftDetected` or `ReadFailed`, patch the status, and requeue after the shortest `pollIntervalSecs` on the resource. If the block cannot be saved, the status is still patched, so the write limits hold, and the pass ends in an error.
 
 A new pass also starts when the spec or an annotation changes; `setpointctl sync` works by setting one. Status patches do not start a pass, so a resource is polled at its interval. `sync --force` sets a second annotation that the operator does not read, so it behaves like a plain `sync`.
 

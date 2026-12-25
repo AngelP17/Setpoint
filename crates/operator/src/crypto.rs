@@ -228,6 +228,10 @@ pub fn init_durable_ledger() -> Result<(), AuditError> {
     Ok(())
 }
 
+/// Appends for a resource whose UID starts with this fail, as they do on a full disk.
+#[cfg(test)]
+pub const UNWRITABLE_AUDIT_UID: &str = "unwritable-audit-";
+
 fn global() -> &'static Ledger {
     LEDGER.get_or_init(Ledger::in_memory)
 }
@@ -245,6 +249,12 @@ pub fn generate_audit_block(
     registers: Vec<RegisterAuditState>,
     action_taken: String,
 ) -> Result<AuditBlock, AuditError> {
+    #[cfg(test)]
+    if identity.uid.starts_with(UNWRITABLE_AUDIT_UID) {
+        return Err(AuditError::Io(std::io::Error::other(
+            "audit ledger is full",
+        )));
+    }
     global().append(identity, registers, action_taken)
 }
 

@@ -1,12 +1,13 @@
 //! Runs the real `reconcile` against a small in-process Kubernetes API and Modbus peer.
 
-use crate::controller::{reconcile, Context};
+use crate::controller::{reconcile, Context, Error};
 use crate::crd::IndustrialPLC;
 use crate::metrics::OperatorMetrics;
 use axum::extract::State;
 use axum::http::Method;
 use axum::routing::any;
 use axum::{Json, Router};
+use kube::runtime::controller::Action;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -140,12 +141,14 @@ impl Cluster {
 
     /// One pass over the resource as it is stored now.
     async fn pass(&self) {
+        self.try_pass().await.unwrap();
+    }
+
+    async fn try_pass(&self) -> Result<Action, Error> {
         crate::leader::hold_leadership_for_test();
         let plc: IndustrialPLC =
             serde_json::from_value(self.stored.lock().unwrap().clone()).unwrap();
-        reconcile(Arc::new(plc), Arc::clone(&self.ctx))
-            .await
-            .unwrap();
+        reconcile(Arc::new(plc), Arc::clone(&self.ctx)).await
     }
 
     fn status(&self) -> Value {
@@ -172,6 +175,19 @@ async fn a_write_without_a_reply_counts_towards_the_hourly_limit() {
     let speed = &cluster.status()["registers"][0];
     assert_eq!(speed["correctionsApplied"], 0);
     assert_eq!(speed["inSync"], false);
+}
+
+#[tokio::test]
+async fn a_write_counts_towards_the_hourly_limit_when_the_audit_block_cannot_be_saved() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    cluster.device.accept_writes.store(false, Ordering::SeqCst);
+    cluster.stored.lock().unwrap()["metadata"]["uid"] =
+        json!(format!("{}1", crate::crypto::UNWRITABLE_AUDIT_UID));
+    for _ in 0..5 {
+        let error = cluster.try_pass().await.unwrap_err();
+        assert!(matches!(error, Error::Audit(_)), "{error}");
+    }
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

@@ -228,15 +228,17 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         audit_registers,
         action_taken,
     )
-    .map_err(|err| Error::Audit(err.to_string()))?;
+    .map_err(|err| Error::Audit(err.to_string()));
+
+    // Persist status, also when the audit block failed: without the recorded write
+    // attempts the next pass would ignore the cooldown and the hourly limit.
+    update_status(&api, &name, status).await?;
+    let audit_block = audit_block?;
 
     info!(
         "Cryptographic Audit Block generated: hash={}, prev_hash={}, signature={}",
         audit_block.hash, audit_block.prev_hash, audit_block.signature
     );
-
-    // Persist status
-    update_status(&api, &name, status).await?;
 
     // Record metrics
     let duration = start.elapsed().as_secs_f64();
