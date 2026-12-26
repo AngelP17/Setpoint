@@ -171,6 +171,9 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
                     "Leadership expired before an Auto write to {}/{}",
                     namespace, name
                 );
+                // As below: a write made earlier in this pass still counts. The local deadline
+                // ends before the Lease does, so no other replica has started writing yet.
+                update_status(&api, &name, status).await?;
                 return Ok(Action::requeue(Duration::from_secs(1)));
             }
             Ok(RegisterStep::SpecChanged) => {

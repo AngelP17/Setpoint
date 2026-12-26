@@ -17,6 +17,9 @@ use tokio::net::TcpListener;
 /// One IndustrialPLC as the API server stores it. Patches are JSON merge patches.
 type Stored = Arc<Mutex<Value>>;
 
+/// Leadership is one flag per process, so passes of different tests take turns.
+static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn merge(target: &mut Value, patch: Value) {
     match patch {
         Value::Object(fields) => {
@@ -59,12 +62,14 @@ async fn api(
 }
 
 /// A register that takes writes. `answer_writes` off is a lost reply, `accept_writes`
-/// off is a device that keeps its own value.
+/// off is a device that keeps its own value. `write_ends_leadership` lets the operator's
+/// leadership run out during the write.
 struct Device {
     value: AtomicU16,
     writes: AtomicU32,
     answer_writes: AtomicBool,
     accept_writes: AtomicBool,
+    write_ends_leadership: AtomicBool,
 }
 
 async fn modbus(listener: TcpListener, device: Arc<Device>) {
@@ -79,6 +84,9 @@ async fn modbus(listener: TcpListener, device: Arc<Device>) {
                     let _ = socket.write_all(&reply).await;
                 } else {
                     device.writes.fetch_add(1, Ordering::SeqCst);
+                    if device.write_ends_leadership.load(Ordering::SeqCst) {
+                        crate::leader::set_leadership_for_test(false);
+                    }
                     if device.accept_writes.load(Ordering::SeqCst) {
                         let value = u16::from_be_bytes([buf[10], buf[11]]);
                         device.value.store(value, Ordering::SeqCst);
@@ -106,6 +114,7 @@ impl Cluster {
             writes: AtomicU32::new(0),
             answer_writes: AtomicBool::new(true),
             accept_writes: AtomicBool::new(true),
+            write_ends_leadership: AtomicBool::new(false),
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -145,7 +154,8 @@ impl Cluster {
     }
 
     async fn try_pass(&self) -> Result<Action, Error> {
-        crate::leader::hold_leadership_for_test();
+        let _turn = PASS.lock().await;
+        crate::leader::set_leadership_for_test(true);
         let plc: IndustrialPLC =
             serde_json::from_value(self.stored.lock().unwrap().clone()).unwrap();
         reconcile(Arc::new(plc), Arc::clone(&self.ctx)).await
@@ -188,6 +198,21 @@ async fn a_write_counts_towards_the_hourly_limit_when_the_audit_block_cannot_be_
         assert!(matches!(error, Error::Audit(_)), "{error}");
     }
     assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_write_counts_towards_the_hourly_limit_when_leadership_ends_after_it() {
+    let cluster = Cluster::start(json!([register("speed", 1), register("other", 2)])).await;
+    cluster.device.accept_writes.store(false, Ordering::SeqCst);
+    cluster
+        .device
+        .write_ends_leadership
+        .store(true, Ordering::SeqCst);
+    for _ in 0..5 {
+        cluster.pass().await;
+    }
+    // Two for each register: the first uses up its limit, then the second gets its turn.
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 4);
 }
 
 #[tokio::test]
