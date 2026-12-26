@@ -197,7 +197,7 @@ pub struct RegisterStatus {
     pub strategy: RemediationStrategy,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionRecord {
     pub timestamp: String,
@@ -361,6 +361,29 @@ impl IndustrialPLCStatus {
             r.in_sync = false;
         }
         self.aggregate();
+    }
+
+    /// Take over the write attempts that only `other` knows about, so the cooldown and the
+    /// hourly limit count the writes of both.
+    pub fn add_writes_of(&mut self, other: &Self) {
+        let time = |at: &Option<String>| {
+            at.as_deref()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        };
+        for theirs in &other.registers {
+            let Some(ours) = self.register_mut(&theirs.name) else {
+                continue;
+            };
+            for write in &theirs.recent_corrections {
+                if !ours.recent_corrections.contains(write) {
+                    ours.recent_corrections.push(write.clone());
+                }
+            }
+            if time(&theirs.last_correction_at) > time(&ours.last_correction_at) {
+                ours.last_correction_at
+                    .clone_from(&theirs.last_correction_at);
+            }
+        }
     }
 
     pub fn set_error(&mut self, error: String) {

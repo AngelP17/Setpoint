@@ -171,9 +171,9 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
                     "Leadership expired before an Auto write to {}/{}",
                     namespace, name
                 );
-                // As below: a write made earlier in this pass still counts. The local deadline
-                // ends before the Lease does, so no other replica has started writing yet.
-                update_status(&api, &name, status).await?;
+                // As below: a write made earlier in this pass still counts.
+                let seen = plc.status.as_ref().and_then(|s| s.last_update.clone());
+                save_after_losing_leadership(&api, &name, &seen, status).await?;
                 return Ok(Action::requeue(Duration::from_secs(1)));
             }
             Ok(RegisterStep::SpecChanged) => {
@@ -585,6 +585,41 @@ async fn update_status(
         .map_err(Error::Kube)?;
 
     Ok(())
+}
+
+/// Saves the status of a pass that no longer leads. If another replica has saved a newer one
+/// since the pass started (`seen` is the `lastUpdate` it began with), that one stays and only
+/// gets this pass's write attempts.
+async fn save_after_losing_leadership(
+    api: &Api<IndustrialPLC>,
+    name: &str,
+    seen: &Option<String>,
+    status: IndustrialPLCStatus,
+) -> Result<(), Error> {
+    let mut attempts = 0;
+    loop {
+        let stored = api.get(name).await?;
+        let next = match stored.status {
+            Some(mut newer) if newer.last_update != *seen => {
+                newer.add_writes_of(&status);
+                newer
+            }
+            _ => status.clone(),
+        };
+        // The API server refuses the patch if the resource changed after the read above.
+        let patch = Patch::Merge(serde_json::json!({
+            "metadata": { "resourceVersion": stored.metadata.resource_version },
+            "status": next,
+        }));
+        attempts += 1;
+        match api
+            .patch_status(name, &PatchParams::default(), &patch)
+            .await
+        {
+            Err(kube::Error::Api(refused)) if refused.code == 409 && attempts < 5 => {}
+            saved => return saved.map(|_| ()).map_err(Error::Kube),
+        }
+    }
 }
 
 /// Hash of everything that should start a reconcile right away. The API server raises the
