@@ -363,27 +363,36 @@ impl IndustrialPLCStatus {
         self.aggregate();
     }
 
-    /// Take over the write attempts that only `other` knows about, so the cooldown and the
-    /// hourly limit count the writes of both.
-    pub fn add_writes_of(&mut self, other: &Self) {
+    /// Add the writes of a pass that began with `start` and ended with `end`, so the cooldown,
+    /// the hourly limit and `correctionsApplied` count them. False when it wrote nothing.
+    pub fn add_writes(&mut self, start: Option<&Self>, end: &Self) -> bool {
         let time = |at: &Option<String>| {
             at.as_deref()
                 .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         };
-        for theirs in &other.registers {
-            let Some(ours) = self.register_mut(&theirs.name) else {
+        let mut wrote = false;
+        for after in &end.registers {
+            let before = start.and_then(|status| status.register(&after.name));
+            let known = before.map_or(&[][..], |r| &r.recent_corrections);
+            let new = after
+                .recent_corrections
+                .iter()
+                .filter(|w| !known.contains(w));
+            let new: Vec<_> = new.cloned().collect();
+            let Some(ours) = self.register_mut(&after.name).filter(|_| !new.is_empty()) else {
                 continue;
             };
-            for write in &theirs.recent_corrections {
-                if !ours.recent_corrections.contains(write) {
-                    ours.recent_corrections.push(write.clone());
-                }
-            }
-            if time(&theirs.last_correction_at) > time(&ours.last_correction_at) {
+            wrote = true;
+            ours.recent_corrections.extend(new);
+            ours.corrections_applied += after
+                .corrections_applied
+                .saturating_sub(before.map_or(0, |r| r.corrections_applied));
+            if time(&after.last_correction_at) > time(&ours.last_correction_at) {
                 ours.last_correction_at
-                    .clone_from(&theirs.last_correction_at);
+                    .clone_from(&after.last_correction_at);
             }
         }
+        wrote
     }
 
     pub fn set_error(&mut self, error: String) {

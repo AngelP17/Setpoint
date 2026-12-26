@@ -253,19 +253,25 @@ async fn a_write_counts_towards_the_hourly_limit_when_leadership_ends_after_it()
 
 #[tokio::test]
 async fn a_pass_that_lost_leadership_does_not_undo_what_the_new_leader_saved() {
-    let cluster = Cluster::start(json!([register("speed", 1), register("other", 2)])).await;
-    cluster.device.accept_writes.store(false, Ordering::SeqCst);
+    let mut other = register("other", 2);
+    other["desiredValue"] = json!(3000);
+    let cluster = Cluster::start(json!([register("speed", 1), other])).await;
     cluster
         .device
         .write_ends_leadership
         .store(true, Ordering::SeqCst);
     cluster.pass().await;
-    // The next pass writes again. Before it can save that, the new leader saves its own write.
+    assert_eq!(cluster.status()["registers"][0]["correctionsApplied"], 1);
+    // The register drifts and the next pass corrects it again. Before that can be saved, the
+    // new leader saves a correction of its own. Its clock is an hour behind.
+    cluster.device.value.store(900, Ordering::SeqCst);
     let mut newer = cluster.status();
     let theirs = json!({ "timestamp": chrono::Utc::now().to_rfc3339(), "value": 2500 });
     let writes = newer["registers"][0]["recentCorrections"].as_array_mut();
     writes.unwrap().push(theirs.clone());
-    newer["lastUpdate"] = json!(chrono::Utc::now().to_rfc3339());
+    newer["registers"][0]["correctionsApplied"] = json!(2);
+    let behind = chrono::Utc::now() - chrono::Duration::hours(1);
+    newer["lastUpdate"] = json!(behind.to_rfc3339());
     newer["message"] = json!("saved by the new leader");
     *cluster.other_replica.lock().unwrap() = Some(newer);
     cluster.pass().await;
@@ -276,6 +282,7 @@ async fn a_pass_that_lost_leadership_does_not_undo_what_the_new_leader_saved() {
     let writes = writes.unwrap();
     assert!(writes.contains(&theirs), "{writes:#?}");
     assert_eq!(writes.len(), 3, "{writes:#?}");
+    assert_eq!(status["registers"][0]["correctionsApplied"], 3);
     assert_eq!(
         status["registers"][0]["lastCorrectionAt"],
         writes[2]["timestamp"]

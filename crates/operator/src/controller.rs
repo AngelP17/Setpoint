@@ -172,8 +172,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
                     namespace, name
                 );
                 // As below: a write made earlier in this pass still counts.
-                let seen = plc.status.as_ref().and_then(|s| s.last_update.clone());
-                save_after_losing_leadership(&api, &name, &seen, status).await?;
+                save_writes(&api, &name, plc.status.as_ref(), &status).await?;
                 return Ok(Action::requeue(Duration::from_secs(1)));
             }
             Ok(RegisterStep::SpecChanged) => {
@@ -587,29 +586,29 @@ async fn update_status(
     Ok(())
 }
 
-/// Saves the status of a pass that no longer leads. If another replica has saved a newer one
-/// since the pass started (`seen` is the `lastUpdate` it began with), that one stays and only
-/// gets this pass's write attempts.
-async fn save_after_losing_leadership(
+/// Saves the writes of a pass that no longer leads. Another replica may lead by now and have
+/// saved a newer status, so they are added to the stored one and nothing else is replaced.
+/// `start` is the status that the pass began with.
+async fn save_writes(
     api: &Api<IndustrialPLC>,
     name: &str,
-    seen: &Option<String>,
-    status: IndustrialPLCStatus,
+    start: Option<&IndustrialPLCStatus>,
+    end: &IndustrialPLCStatus,
 ) -> Result<(), Error> {
     let mut attempts = 0;
     loop {
         let stored = api.get(name).await?;
-        let next = match stored.status {
-            Some(mut newer) if newer.last_update != *seen => {
-                newer.add_writes_of(&status);
-                newer
-            }
-            _ => status.clone(),
-        };
+        let mut status = stored
+            .status
+            .unwrap_or_else(|| IndustrialPLCStatus::new(&stored.spec));
+        status.follow_spec(&stored.spec);
+        if !status.add_writes(start, end) {
+            return Ok(());
+        }
         // The API server refuses the patch if the resource changed after the read above.
         let patch = Patch::Merge(serde_json::json!({
             "metadata": { "resourceVersion": stored.metadata.resource_version },
-            "status": next,
+            "status": status,
         }));
         attempts += 1;
         match api
