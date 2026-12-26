@@ -197,7 +197,7 @@ pub struct RegisterStatus {
     pub strategy: RemediationStrategy,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionRecord {
     pub timestamp: String,
@@ -361,6 +361,38 @@ impl IndustrialPLCStatus {
             r.in_sync = false;
         }
         self.aggregate();
+    }
+
+    /// Add the writes of a pass that began with `start` and ended with `end`, so the cooldown,
+    /// the hourly limit and `correctionsApplied` count them. False when it wrote nothing.
+    pub fn add_writes(&mut self, start: Option<&Self>, end: &Self) -> bool {
+        let time = |at: &Option<String>| {
+            at.as_deref()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        };
+        let mut wrote = false;
+        for after in &end.registers {
+            let before = start.and_then(|status| status.register(&after.name));
+            let known = before.map_or(&[][..], |r| &r.recent_corrections);
+            let new = after
+                .recent_corrections
+                .iter()
+                .filter(|w| !known.contains(w));
+            let new: Vec<_> = new.cloned().collect();
+            let Some(ours) = self.register_mut(&after.name).filter(|_| !new.is_empty()) else {
+                continue;
+            };
+            wrote = true;
+            ours.recent_corrections.extend(new);
+            ours.corrections_applied += after
+                .corrections_applied
+                .saturating_sub(before.map_or(0, |r| r.corrections_applied));
+            if time(&after.last_correction_at) > time(&ours.last_correction_at) {
+                ours.last_correction_at
+                    .clone_from(&after.last_correction_at);
+            }
+        }
+        wrote
     }
 
     pub fn set_error(&mut self, error: String) {

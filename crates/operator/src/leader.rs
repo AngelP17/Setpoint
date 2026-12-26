@@ -32,8 +32,8 @@ fn set_leader_until(deadline: Option<Instant>) {
 }
 
 #[cfg(test)]
-pub(crate) fn hold_leadership_for_test() {
-    set_leader_until(Some(Instant::now() + Duration::from_secs(60)));
+pub(crate) fn set_leadership_for_test(held: bool) {
+    set_leader_until(held.then(|| Instant::now() + Duration::from_secs(60)));
 }
 
 /// `Ok(true)` keeps leadership. A lost race or an API error steps down.

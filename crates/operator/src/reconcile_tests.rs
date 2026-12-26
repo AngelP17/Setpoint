@@ -4,7 +4,8 @@ use crate::controller::{reconcile, Context, Error};
 use crate::crd::IndustrialPLC;
 use crate::metrics::OperatorMetrics;
 use axum::extract::State;
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Json, Router};
 use kube::runtime::controller::Action;
@@ -16,6 +17,17 @@ use tokio::net::TcpListener;
 
 /// One IndustrialPLC as the API server stores it. Patches are JSON merge patches.
 type Stored = Arc<Mutex<Value>>;
+
+/// What the small Kubernetes API holds. `other_replica` is a status that another replica
+/// saves just before the next status patch arrives.
+#[derive(Clone)]
+struct ApiServer {
+    plc: Stored,
+    other_replica: Arc<Mutex<Option<Value>>>,
+}
+
+/// Leadership is one flag per process, so passes of different tests take turns.
+static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn merge(target: &mut Value, patch: Value) {
     match patch {
@@ -35,36 +47,61 @@ fn merge(target: &mut Value, patch: Value) {
     }
 }
 
+fn save(plc: &mut Value, patch: Value) {
+    merge(plc, patch);
+    let version = plc["metadata"]["resourceVersion"].as_str().unwrap();
+    let next = version.parse::<u64>().unwrap() + 1;
+    plc["metadata"]["resourceVersion"] = json!(next.to_string());
+}
+
 async fn api(
-    State(plc): State<Stored>,
+    State(server): State<ApiServer>,
     method: Method,
     uri: axum::http::Uri,
     body: String,
-) -> Json<Value> {
+) -> Response {
+    let plc = server.plc;
     let path = uri.path();
     if path.ends_with("/events") {
-        return Json(serde_json::from_str(&body).unwrap());
+        return Json(serde_json::from_str::<Value>(&body).unwrap()).into_response();
     }
     if path.ends_with("/industrialplcs") {
         return Json(json!({
             "apiVersion": "setpoint.io/v1", "kind": "IndustrialPLCList",
             "metadata": {}, "items": [plc.lock().unwrap().clone()],
-        }));
+        }))
+        .into_response();
     }
     let mut plc = plc.lock().unwrap();
     if method == Method::PATCH {
-        merge(&mut plc, serde_json::from_str(&body).unwrap());
+        if path.ends_with("/status") {
+            if let Some(status) = server.other_replica.lock().unwrap().take() {
+                save(&mut plc, json!({ "status": status }));
+            }
+        }
+        let patch: Value = serde_json::from_str(&body).unwrap();
+        let expected = &patch["metadata"]["resourceVersion"];
+        if !expected.is_null() && *expected != plc["metadata"]["resourceVersion"] {
+            let refused = json!({
+                "kind": "Status", "status": "Failure", "reason": "Conflict", "code": 409,
+                "message": "the object has been modified",
+            });
+            return (StatusCode::CONFLICT, Json(refused)).into_response();
+        }
+        save(&mut plc, patch);
     }
-    Json(plc.clone())
+    Json(plc.clone()).into_response()
 }
 
 /// A register that takes writes. `answer_writes` off is a lost reply, `accept_writes`
-/// off is a device that keeps its own value.
+/// off is a device that keeps its own value. `write_ends_leadership` lets the operator's
+/// leadership run out during the write.
 struct Device {
     value: AtomicU16,
     writes: AtomicU32,
     answer_writes: AtomicBool,
     accept_writes: AtomicBool,
+    write_ends_leadership: AtomicBool,
 }
 
 async fn modbus(listener: TcpListener, device: Arc<Device>) {
@@ -79,6 +116,9 @@ async fn modbus(listener: TcpListener, device: Arc<Device>) {
                     let _ = socket.write_all(&reply).await;
                 } else {
                     device.writes.fetch_add(1, Ordering::SeqCst);
+                    if device.write_ends_leadership.load(Ordering::SeqCst) {
+                        crate::leader::set_leadership_for_test(false);
+                    }
                     if device.accept_writes.load(Ordering::SeqCst) {
                         let value = u16::from_be_bytes([buf[10], buf[11]]);
                         device.value.store(value, Ordering::SeqCst);
@@ -95,6 +135,7 @@ async fn modbus(listener: TcpListener, device: Arc<Device>) {
 
 struct Cluster {
     stored: Stored,
+    other_replica: Arc<Mutex<Option<Value>>>,
     device: Arc<Device>,
     ctx: Arc<Context>,
 }
@@ -106,6 +147,7 @@ impl Cluster {
             writes: AtomicU32::new(0),
             answer_writes: AtomicBool::new(true),
             accept_writes: AtomicBool::new(true),
+            write_ends_leadership: AtomicBool::new(false),
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -115,15 +157,17 @@ impl Cluster {
             "apiVersion": "setpoint.io/v1", "kind": "IndustrialPLC",
             "metadata": {
                 "name": "line-1", "namespace": "factory", "uid": format!("uid-{port}"),
-                "generation": 1, "finalizers": ["setpoint.io/finalizer"],
+                "generation": 1, "resourceVersion": "1", "finalizers": ["setpoint.io/finalizer"],
             },
             "spec": { "deviceAddress": "127.0.0.1", "port": port, "registers": registers },
         })));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let app = Router::new()
-            .fallback(any(api))
-            .with_state(Arc::clone(&stored));
+        let other_replica = Arc::default();
+        let app = Router::new().fallback(any(api)).with_state(ApiServer {
+            plc: Arc::clone(&stored),
+            other_replica: Arc::clone(&other_replica),
+        });
         tokio::spawn(async move { axum::serve(listener, app).await });
 
         let client = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
@@ -134,6 +178,7 @@ impl Cluster {
         });
         Self {
             stored,
+            other_replica,
             device,
             ctx,
         }
@@ -145,7 +190,8 @@ impl Cluster {
     }
 
     async fn try_pass(&self) -> Result<Action, Error> {
-        crate::leader::hold_leadership_for_test();
+        let _turn = PASS.lock().await;
+        crate::leader::set_leadership_for_test(true);
         let plc: IndustrialPLC =
             serde_json::from_value(self.stored.lock().unwrap().clone()).unwrap();
         reconcile(Arc::new(plc), Arc::clone(&self.ctx)).await
@@ -188,6 +234,59 @@ async fn a_write_counts_towards_the_hourly_limit_when_the_audit_block_cannot_be_
         assert!(matches!(error, Error::Audit(_)), "{error}");
     }
     assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_write_counts_towards_the_hourly_limit_when_leadership_ends_after_it() {
+    let cluster = Cluster::start(json!([register("speed", 1), register("other", 2)])).await;
+    cluster.device.accept_writes.store(false, Ordering::SeqCst);
+    cluster
+        .device
+        .write_ends_leadership
+        .store(true, Ordering::SeqCst);
+    for _ in 0..5 {
+        cluster.pass().await;
+    }
+    // Two for each register: the first uses up its limit, then the second gets its turn.
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn a_pass_that_lost_leadership_does_not_undo_what_the_new_leader_saved() {
+    let mut other = register("other", 2);
+    other["desiredValue"] = json!(3000);
+    let cluster = Cluster::start(json!([register("speed", 1), other])).await;
+    cluster
+        .device
+        .write_ends_leadership
+        .store(true, Ordering::SeqCst);
+    cluster.pass().await;
+    assert_eq!(cluster.status()["registers"][0]["correctionsApplied"], 1);
+    // The register drifts and the next pass corrects it again. Before that can be saved, the
+    // new leader saves a correction of its own. Its clock is an hour behind.
+    cluster.device.value.store(900, Ordering::SeqCst);
+    let mut newer = cluster.status();
+    let theirs = json!({ "timestamp": chrono::Utc::now().to_rfc3339(), "value": 2500 });
+    let writes = newer["registers"][0]["recentCorrections"].as_array_mut();
+    writes.unwrap().push(theirs.clone());
+    newer["registers"][0]["correctionsApplied"] = json!(2);
+    let behind = chrono::Utc::now() - chrono::Duration::hours(1);
+    newer["lastUpdate"] = json!(behind.to_rfc3339());
+    newer["message"] = json!("saved by the new leader");
+    *cluster.other_replica.lock().unwrap() = Some(newer);
+    cluster.pass().await;
+
+    let status = cluster.status();
+    assert_eq!(status["message"], "saved by the new leader");
+    let writes = status["registers"][0]["recentCorrections"].as_array();
+    let writes = writes.unwrap();
+    assert!(writes.contains(&theirs), "{writes:#?}");
+    assert_eq!(writes.len(), 3, "{writes:#?}");
+    assert_eq!(status["registers"][0]["correctionsApplied"], 3);
+    assert_eq!(
+        status["registers"][0]["lastCorrectionAt"],
+        writes[2]["timestamp"]
+    );
 }
 
 #[tokio::test]

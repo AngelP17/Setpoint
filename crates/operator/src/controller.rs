@@ -171,6 +171,8 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
                     "Leadership expired before an Auto write to {}/{}",
                     namespace, name
                 );
+                // As below: a write made earlier in this pass still counts.
+                save_writes(&api, &name, plc.status.as_ref(), &status).await?;
                 return Ok(Action::requeue(Duration::from_secs(1)));
             }
             Ok(RegisterStep::SpecChanged) => {
@@ -582,6 +584,41 @@ async fn update_status(
         .map_err(Error::Kube)?;
 
     Ok(())
+}
+
+/// Saves the writes of a pass that no longer leads. Another replica may lead by now and have
+/// saved a newer status, so they are added to the stored one and nothing else is replaced.
+/// `start` is the status that the pass began with.
+async fn save_writes(
+    api: &Api<IndustrialPLC>,
+    name: &str,
+    start: Option<&IndustrialPLCStatus>,
+    end: &IndustrialPLCStatus,
+) -> Result<(), Error> {
+    let mut attempts = 0;
+    loop {
+        let stored = api.get(name).await?;
+        let mut status = stored
+            .status
+            .unwrap_or_else(|| IndustrialPLCStatus::new(&stored.spec));
+        status.follow_spec(&stored.spec);
+        if !status.add_writes(start, end) {
+            return Ok(());
+        }
+        // The API server refuses the patch if the resource changed after the read above.
+        let patch = Patch::Merge(serde_json::json!({
+            "metadata": { "resourceVersion": stored.metadata.resource_version },
+            "status": status,
+        }));
+        attempts += 1;
+        match api
+            .patch_status(name, &PatchParams::default(), &patch)
+            .await
+        {
+            Err(kube::Error::Api(refused)) if refused.code == 409 && attempts < 5 => {}
+            saved => return saved.map(|_| ()).map_err(Error::Kube),
+        }
+    }
 }
 
 /// Hash of everything that should start a reconcile right away. The API server raises the
