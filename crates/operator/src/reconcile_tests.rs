@@ -18,12 +18,12 @@ use tokio::net::TcpListener;
 /// One IndustrialPLC as the API server stores it. Patches are JSON merge patches.
 type Stored = Arc<Mutex<Value>>;
 
-/// What the small Kubernetes API holds. `other_replica` is a status that another replica
-/// saves just before the next status patch arrives.
+/// What the small Kubernetes API holds. `other_client` is a patch that someone else, such as
+/// another replica, gets in just before the next status patch arrives.
 #[derive(Clone)]
 struct ApiServer {
     plc: Stored,
-    other_replica: Arc<Mutex<Option<Value>>>,
+    other_client: Arc<Mutex<Option<Value>>>,
 }
 
 /// Leadership is one flag per process, so passes of different tests take turns.
@@ -75,8 +75,8 @@ async fn api(
     let mut plc = plc.lock().unwrap();
     if method == Method::PATCH {
         if path.ends_with("/status") {
-            if let Some(status) = server.other_replica.lock().unwrap().take() {
-                save(&mut plc, json!({ "status": status }));
+            if let Some(theirs) = server.other_client.lock().unwrap().take() {
+                save(&mut plc, theirs);
             }
         }
         let patch: Value = serde_json::from_str(&body).unwrap();
@@ -135,7 +135,7 @@ async fn modbus(listener: TcpListener, device: Arc<Device>) {
 
 struct Cluster {
     stored: Stored,
-    other_replica: Arc<Mutex<Option<Value>>>,
+    other_client: Arc<Mutex<Option<Value>>>,
     device: Arc<Device>,
     ctx: Arc<Context>,
 }
@@ -163,10 +163,10 @@ impl Cluster {
         })));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let other_replica = Arc::default();
+        let other_client = Arc::default();
         let app = Router::new().fallback(any(api)).with_state(ApiServer {
             plc: Arc::clone(&stored),
-            other_replica: Arc::clone(&other_replica),
+            other_client: Arc::clone(&other_client),
         });
         tokio::spawn(async move { axum::serve(listener, app).await });
 
@@ -178,7 +178,7 @@ impl Cluster {
         });
         Self {
             stored,
-            other_replica,
+            other_client,
             device,
             ctx,
         }
@@ -190,10 +190,15 @@ impl Cluster {
     }
 
     async fn try_pass(&self) -> Result<Action, Error> {
+        let plc = self.stored.lock().unwrap().clone();
+        self.pass_from(&plc).await
+    }
+
+    /// One pass that is handed `plc`, as the controller does with the copy in its watch cache.
+    async fn pass_from(&self, plc: &Value) -> Result<Action, Error> {
         let _turn = PASS.lock().await;
         crate::leader::set_leadership_for_test(true);
-        let plc: IndustrialPLC =
-            serde_json::from_value(self.stored.lock().unwrap().clone()).unwrap();
+        let plc: IndustrialPLC = serde_json::from_value(plc.clone()).unwrap();
         reconcile(Arc::new(plc), Arc::clone(&self.ctx)).await
     }
 
@@ -273,7 +278,7 @@ async fn a_pass_that_lost_leadership_does_not_undo_what_the_new_leader_saved() {
     let behind = chrono::Utc::now() - chrono::Duration::hours(1);
     newer["lastUpdate"] = json!(behind.to_rfc3339());
     newer["message"] = json!("saved by the new leader");
-    *cluster.other_replica.lock().unwrap() = Some(newer);
+    *cluster.other_client.lock().unwrap() = Some(json!({ "status": newer }));
     cluster.pass().await;
 
     let status = cluster.status();
@@ -287,6 +292,88 @@ async fn a_pass_that_lost_leadership_does_not_undo_what_the_new_leader_saved() {
         status["registers"][0]["lastCorrectionAt"],
         writes[2]["timestamp"]
     );
+}
+
+#[tokio::test]
+async fn a_pass_that_ends_late_does_not_undo_what_the_new_leader_saved() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    cluster.device.value.store(2500, Ordering::SeqCst);
+    cluster.pass().await;
+    // The register drifts and a pass corrects it, but stalls before it saves its status. By
+    // then a new leader has corrected it too: two corrections, which is the hourly limit.
+    cluster.device.value.store(900, Ordering::SeqCst);
+    let mut newer = cluster.status();
+    let theirs = json!({ "timestamp": chrono::Utc::now().to_rfc3339(), "value": 2500 });
+    newer["registers"][0]["recentCorrections"] = json!([theirs]);
+    newer["registers"][0]["correctionsApplied"] = json!(1);
+    newer["message"] = json!("saved by the new leader");
+    *cluster.other_client.lock().unwrap() = Some(json!({ "status": newer }));
+    cluster.pass().await;
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 1);
+
+    // It drifts again. A third correction would exceed the limit.
+    let status = cluster.status();
+    cluster.device.value.store(900, Ordering::SeqCst);
+    cluster.pass().await;
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 1);
+    assert_eq!(status["registers"][0]["correctionsApplied"], 2);
+    assert_eq!(status["message"], "saved by the new leader");
+}
+
+#[tokio::test]
+async fn passes_from_an_old_cached_copy_keep_the_limit_and_the_status_current() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    let cached = cluster.stored.lock().unwrap().clone();
+    for _ in 0..5 {
+        cluster.device.value.store(900, Ordering::SeqCst);
+        cluster.pass_from(&cached).await.unwrap();
+    }
+    assert_eq!(cluster.device.writes.load(Ordering::SeqCst), 2);
+    assert_eq!(cluster.status()["phase"], "DriftDetected");
+}
+
+#[tokio::test]
+async fn a_write_to_an_added_register_counts_when_an_older_status_was_saved_meanwhile() {
+    let cluster = Cluster::start(json!([register("speed", 1)])).await;
+    cluster.device.value.store(2500, Ordering::SeqCst);
+    cluster.pass().await;
+    // A register is added. Before the pass that corrects it saves, another replica saves a
+    // status that does not know the register yet.
+    let mut older = cluster.status();
+    older["message"] = json!("saved by the other replica");
+    let mut added = register("added", 2);
+    added["desiredValue"] = json!(3000);
+    cluster.stored.lock().unwrap()["spec"]["registers"] = json!([register("speed", 1), added]);
+    *cluster.other_client.lock().unwrap() = Some(json!({ "status": older }));
+    cluster.pass().await;
+    let status = cluster.status();
+    assert_eq!(status["message"], "saved by the other replica");
+    assert_eq!(status["registers"][1]["name"], "added");
+    assert_eq!(status["registers"][1]["correctionsApplied"], 1);
+}
+
+#[tokio::test]
+async fn a_spec_edited_during_a_pass_ends_with_its_own_registers() {
+    let cluster = Cluster::start(json!([register("speed", 1), register("old", 2)])).await;
+    cluster.pass().await;
+    *cluster.other_client.lock().unwrap() = Some(json!({
+        "metadata": { "generation": 2 },
+        "spec": { "registers": [register("speed", 7), register("added", 3)] },
+    }));
+    cluster.pass().await;
+    // The edit starts the next pass.
+    cluster.pass().await;
+    let status = cluster.status();
+    let registers = status["registers"].as_array().unwrap();
+    let found: Vec<_> = registers
+        .iter()
+        .map(|r| (&r["name"], &r["address"]))
+        .collect();
+    assert_eq!(
+        found,
+        [(&json!("speed"), &json!(7)), (&json!("added"), &json!(3))]
+    );
+    assert_eq!(status["phase"], "Connected", "{}", status["message"]);
 }
 
 #[tokio::test]

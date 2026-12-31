@@ -141,7 +141,7 @@ pub enum RemediationStrategy {
 }
 
 /// Status subresource for IndustrialPLC
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct IndustrialPLCStatus {
     /// Aggregate phase across all registers
@@ -160,7 +160,7 @@ pub struct IndustrialPLCStatus {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterStatus {
     /// Logical register name
