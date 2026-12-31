@@ -39,6 +39,13 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         return Ok(Action::requeue(Duration::from_secs(10)));
     }
 
+    // The controller hands over its cached copy, which can miss the status that the last pass
+    // saved, and with it the writes that the cooldown and the hourly limit count.
+    let api: Api<IndustrialPLC> = Api::namespaced(ctx.client.clone(), &namespace);
+    let Some(plc) = api.get_opt(&name).await? else {
+        return Ok(Action::await_change());
+    };
+
     let start = Instant::now();
 
     info!(
@@ -48,7 +55,6 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
         plc.spec.registers.len()
     );
 
-    let api: Api<IndustrialPLC> = Api::namespaced(ctx.client.clone(), &namespace);
     let finalizer_name = "setpoint.io/finalizer";
 
     // 1. Check if the object is being deleted
@@ -122,7 +128,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
             ctx.metrics.set_connection_status(&name, false);
             mark_all_unread(&mut status);
             status.set_error(err.to_string());
-            update_status(&api, &name, status).await?;
+            save_status(&api, &name, plc.status.as_ref(), &status).await?;
             return Ok(Action::requeue(Duration::from_secs(60)));
         }
     };
@@ -142,7 +148,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
             ctx.metrics.set_connection_status(&name, false);
             mark_all_unread(&mut status);
             status.set_error("PLC unreachable".to_string());
-            update_status(&api, &name, status).await?;
+            save_status(&api, &name, plc.status.as_ref(), &status).await?;
             return Ok(Action::requeue(Duration::from_secs(10)));
         }
     }
@@ -172,7 +178,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
                     namespace, name
                 );
                 // As below: a write made earlier in this pass still counts.
-                save_writes(&api, &name, plc.status.as_ref(), &status).await?;
+                save_status(&api, &name, plc.status.as_ref(), &status).await?;
                 return Ok(Action::requeue(Duration::from_secs(1)));
             }
             Ok(RegisterStep::SpecChanged) => {
@@ -182,7 +188,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
                 );
                 // Earlier registers in this pass may already have been corrected.
                 // Save their cooldown bookkeeping before skipping the rest.
-                update_status(&api, &name, status).await?;
+                save_status(&api, &name, plc.status.as_ref(), &status).await?;
                 return Ok(Action::requeue(Duration::from_secs(1)));
             }
             Err(err) => {
@@ -234,7 +240,7 @@ pub async fn reconcile(plc: Arc<IndustrialPLC>, ctx: Arc<Context>) -> Result<Act
 
     // Persist status, also when the audit block failed: without the recorded write
     // attempts the next pass would ignore the cooldown and the hourly limit.
-    update_status(&api, &name, status).await?;
+    save_status(&api, &name, plc.status.as_ref(), &status).await?;
     let audit_block = audit_block?;
 
     info!(
@@ -569,27 +575,9 @@ fn strategy_label(s: &RemediationStrategy) -> &'static str {
     }
 }
 
-/// Update the status subresource
-async fn update_status(
-    api: &Api<IndustrialPLC>,
-    name: &str,
-    status: IndustrialPLCStatus,
-) -> Result<(), Error> {
-    let patch = Patch::Merge(serde_json::json!({
-        "status": status
-    }));
-
-    api.patch_status(name, &PatchParams::default(), &patch)
-        .await
-        .map_err(Error::Kube)?;
-
-    Ok(())
-}
-
-/// Saves the writes of a pass that no longer leads. Another replica may lead by now and have
-/// saved a newer status, so they are added to the stored one and nothing else is replaced.
-/// `start` is the status that the pass began with.
-async fn save_writes(
+/// Save the status of a pass that began with `start`. If someone else has saved one since, as a
+/// new leader does when this pass stalled, that one stays and only gets this pass's writes.
+async fn save_status(
     api: &Api<IndustrialPLC>,
     name: &str,
     start: Option<&IndustrialPLCStatus>,
@@ -598,13 +586,16 @@ async fn save_writes(
     let mut attempts = 0;
     loop {
         let stored = api.get(name).await?;
-        let mut status = stored
-            .status
-            .unwrap_or_else(|| IndustrialPLCStatus::new(&stored.spec));
-        status.follow_spec(&stored.spec);
-        if !status.add_writes(start, end) {
-            return Ok(());
-        }
+        let status = match stored.status {
+            Some(mut newer) if Some(&newer) != start => {
+                newer.follow_spec(&stored.spec);
+                if !newer.add_writes(start, end) {
+                    return Ok(());
+                }
+                newer
+            }
+            _ => end.clone(),
+        };
         // The API server refuses the patch if the resource changed after the read above.
         let patch = Patch::Merge(serde_json::json!({
             "metadata": { "resourceVersion": stored.metadata.resource_version },
